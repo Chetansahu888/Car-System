@@ -1,5 +1,5 @@
 import { calcEmiDetails, formatDate, toInputDate, parseAnyDate } from './dateUtils.js';
-import { paymentReference } from './emiWorkflow.js';
+import { paymentReference, emiPaymentReference } from './emiWorkflow.js';
 
 const present = value => value !== undefined && value !== null && value !== '';
 const key = value => String(value ?? '').trim().toLowerCase();
@@ -253,7 +253,7 @@ export const resolvePaymentDetails = (payment, data = {}) => {
   if (payment.sourceDetails && typeof payment.sourceDetails === 'object') records.push({ label: 'Original Entry Details', record: payment.sourceDetails });
   const extra = payment.sourceDetails && typeof payment.sourceDetails === 'object' ? payment.sourceDetails : null;
   const purpose = buildPurpose(type, [...(purposeSources || [payment, source]), extra]);
-  const uniqueNo = first(payment.uniqueNo, payment.sourceNo, payment.emiNo, payment.renewalId, payment.insuranceId, payment.repairNo, payment.claimNo, payment.challanNo, payment.fastagId, payment.sourceId, paymentReference(payment));
+  const uniqueNo = type === 'EMI' ? emiPaymentReference(payment) : first(payment.uniqueNo, payment.sourceNo, payment.renewalId, payment.insuranceId, payment.repairNo, payment.claimNo, payment.challanNo, payment.fastagId, payment.sourceId, paymentReference(payment));
   const bill = first(payment.billImage, payment.invoice, payment.invoiceFile, source?.billImage, source?.copyOfInsurance);
   return {
     type, purpose, records, documents: collectDocuments(records.map(r => r.record)),
@@ -295,13 +295,21 @@ const createdTime = item => {
  */
 export const assignVehiclePayNumbers = items => {
   const earliest = new Map();
+  const saved = new Map();
+  let lastNumber = 0;
   items.forEach(item => {
     const k = vehiclePayKey(item);
     if (!k) return;
     earliest.set(k, Math.min(earliest.get(k) ?? Number.MAX_SAFE_INTEGER, createdTime(item)));
+    const number = item.vehiclePayNo || item['Vehicle Pay Number'];
+    const match = /^VPAY-(\d+)$/i.exec(String(number || '').trim());
+    if (match) {
+      if (!saved.has(k)) saved.set(k, String(number).trim());
+      lastNumber = Math.max(lastNumber, Number(match[1]));
+    }
   });
   const ordered = [...earliest.entries()].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0], undefined, { numeric: true }));
-  return new Map(ordered.map(([k], i) => [k, `VPAY-${String(i + 1).padStart(4, '0')}`]));
+  return new Map(ordered.map(([k]) => [k, saved.get(k) || `VPAY-${String(++lastNumber).padStart(4, '0')}`]));
 };
 
 export const buildPendingPaymentRows =(payments, deliveries, repairs) => {

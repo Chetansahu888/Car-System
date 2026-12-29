@@ -3,10 +3,24 @@
 
 import { getScriptUrl, fetchFromSheet, sendToSheet } from '../api/googleSheetsClient';
 import { mergeEmiRows, emiLoanNo } from '../utils/emiSync';
-import { createEmiPayment, isEmiPayment, applyEmiPayments } from '../utils/emiWorkflow';
-import { mapPaymentToSheet, mergeSheetPayments } from '../utils/paymentSheet';
+import { createEmiPayment, isEmiPayment, applyEmiPayments, normalizePaymentStatus } from '../utils/emiWorkflow';
+import { mapPaymentToSheet, mergeSheetPayments, vehiclePayNumberUpdates, mapSheetRowToPayment, paymentKey } from '../utils/paymentSheet';
+import { assignVehiclePayNumbers, vehiclePayKey } from '../utils/paymentDetails';
+import { mapChallanToSheet, mapSheetRowToChallan, challanPaymentStatus, mergeChallanSheetRecords } from '../utils/challanSheet';
+import { isChallanPayment, isChallanSubmitted, createChallanPayment, reconcileChallanPayments } from '../utils/challanWorkflow';
+import { needsChallanNumberRepair, applyChallanNumberAliases, applyRemoteChallanAliases } from '../utils/challanNumbering';
+import {
+  FASTAG_SHEET_NAME,
+  mapFastagToSheet,
+  mapSheetRowToFastag,
+  selectLatestFastags,
+  getVehicleFastagHistory,
+  mergeFastagSheetRecords,
+  computeFastagDelayDays,
+  isFastagRenewed,
+} from '../utils/fastagSheet';
 import { createTimestamp, today, calculateExpectedSettlementDate, calcEmiDetails } from '../utils/dateUtils';
-import { generateClaimNo, generateId, generateEmiNo, generateInsuranceId, generateRenewalId } from '../utils/idGenerator';
+import { generateClaimNo, generateId, generateEmiNo, generateInsuranceId, generateRenewalId, generateChallanNo } from '../utils/idGenerator';
 
 const KEYS = {
   CARS: 'cms_cars',
@@ -59,6 +73,15 @@ const load = (key) => {
   } catch {
     return [];
   }
+};
+
+const paymentSheetRow = payment => {
+  const payments = load(KEYS.PAYMENTS);
+  const deliveries = load(KEYS.DELIVERIES).filter(d => d.deliveryStatus === 'Delivery Submitted' || d.deliveredAt || d.actualDate3);
+  const numbers = assignVehiclePayNumbers([...payments, ...deliveries]);
+  const number = payment.vehiclePayNo || numbers.get(vehiclePayKey(payment));
+  localStorage.setItem(KEYS.PAYMENTS, JSON.stringify(payments.map(p => vehiclePayKey(p) === vehiclePayKey(payment) ? { ...p, vehiclePayNo: number } : p)));
+  return mapPaymentToSheet({ ...payment, vehiclePayNo: number }, load(KEYS.CARS));
 };
 
 const save = (key, data) => {
@@ -1287,13 +1310,36 @@ const getSheetDataFromRemote = (remoteData, candidateNames) => {
 
 // ─── LIVE 2-WAY SYNC FROM SHEETS ──────────────────────────────────────────────
 let isSyncing = false;
-export const syncAllFromSheets = async (silent = false) => {
-  if (isSyncing) return false;
+let activeSyncDone = Promise.resolve();
+let finishActiveSync;
+export const syncAllFromSheets = async (silent = false, waitForFresh = false) => {
+  if (isSyncing) {
+    if (!waitForFresh) return false;
+    await activeSyncDone;
+    return syncAllFromSheets(silent, true);
+  }
   isSyncing = true;
+  activeSyncDone = new Promise(resolve => { finishActiveSync = resolve; });
   try {
-    const remoteData = await fetchFromSheet('getAll');
+    let remoteData = await fetchFromSheet('getAll');
+    let numbersCorrected = false;
+    if (remoteData && (needsChallanNumberRepair(remoteData) || needsChallanNumberRepair({ Challan: load(KEYS.CHALLANS), Payment: load(KEYS.PAYMENTS) }))) {
+      const repair = await fetchFromSheet('repair_challan_numbers');
+      if (repair?.aliases && typeof repair.aliases === 'object') {
+        for (const key of [KEYS.CHALLANS, KEYS.PAYMENTS]) {
+          const before = load(key);
+          const after = before.map(record => applyChallanNumberAliases(record, repair.aliases));
+          if (JSON.stringify(before) !== JSON.stringify(after)) {
+            localStorage.setItem(key, JSON.stringify(after));
+            numbersCorrected = true;
+          }
+        }
+        remoteData = applyRemoteChallanAliases(remoteData, repair.aliases);
+        numbersCorrected = numbersCorrected || repair.renamed > 0;
+      }
+    }
     if (remoteData) {
-      let changed = false;
+      let changed = numbersCorrected;
 
       const previousCars = load(KEYS.CARS);
 
@@ -1407,12 +1453,13 @@ export const syncAllFromSheets = async (silent = false) => {
 
         // Also sync payments from repairs/deliveries
         const currentPayments = load(KEYS.PAYMENTS);
-        const fmsPayments = currentPayments.filter(isEmiPayment);
+        const fmsPayments = currentPayments.filter(p => isEmiPayment(p) || isChallanPayment(p));
         validMappedRepairs.forEach(r => {
           if (r.actualDate3 || r.dateVehicleReceived || r.repairStatus === 'Delivered' || r.repairStatus === 'Payment Completed') {
             const existingPay = currentPayments.find(p => p.repairNo === r.repairNo);
             fmsPayments.push({
               id: existingPay?.id || `pay_${r.repairNo}`,
+              vehiclePayNo: existingPay?.vehiclePayNo || '',
               repairNo: r.repairNo,
               vehicleId: r.vehicleId,
               carName: r.carName,
@@ -1438,10 +1485,16 @@ export const syncAllFromSheets = async (silent = false) => {
       const paymentSheet = getSheetDataFromRemote(remoteData, ['Payment', 'Payments']);
       if (paymentSheet && Array.isArray(paymentSheet.data)) {
         const payments = load(KEYS.PAYMENTS);
-        const merged = mergeSheetPayments(payments, paymentSheet.data);
+        const mergedRows = mergeSheetPayments(payments, paymentSheet.data);
+        const payableDeliveries = load(KEYS.DELIVERIES).filter(d => d.deliveryStatus === 'Delivery Submitted' || d.deliveredAt || d.actualDate3);
+        const numberMap = assignVehiclePayNumbers([...mergedRows, ...payableDeliveries]);
+        const merged = mergedRows.map(payment => ({ ...payment, vehiclePayNo: numberMap.get(vehiclePayKey(payment)) || payment.vehiclePayNo || '' }));
         if (JSON.stringify(payments) !== JSON.stringify(merged)) {
           localStorage.setItem(KEYS.PAYMENTS, JSON.stringify(merged));
           changed = true;
+        }
+        for (const update of vehiclePayNumberUpdates(paymentSheet.data, merged)) {
+          await sendToSheet(update);
         }
         // A repair whose payment is completed in the Payment sheet is "Payment Completed" (FMS has no such column)
         const paidRepairs = new Set(merged.filter(p => !isEmiPayment(p) && p.repairNo && p.paymentStatus === 'Payment Completed').map(p => p.repairNo));
@@ -1562,23 +1615,57 @@ export const syncAllFromSheets = async (silent = false) => {
       }
 
       // 5. Challans
-      const challansSheet = getSheetDataFromRemote(remoteData, ['Challan Details', 'Challans', 'challans', 'Challan']);
-      if (challansSheet && Array.isArray(challansSheet.data)) {
-        const mappedChallans = challansSheet.data.map(mapSheetRowToChallan).filter(Boolean);
+      const challanSheets = Object.entries(remoteData).filter(([name, rows]) => ['challan', 'challans', 'challandetails'].includes(name.toLowerCase().replace(/[^a-z0-9]/g, '')) && Array.isArray(rows));
+      if (challanSheets.length) {
+        const byId = new Map();
+        // Read legacy tabs too; the user-facing Challan tab wins duplicate IDs.
+        challanSheets.sort(([a], [b]) => Number(a.trim().toLowerCase() === 'challan') - Number(b.trim().toLowerCase() === 'challan'));
+        challanSheets.forEach(([name, rows]) => rows.forEach((row, index) => {
+          const challan = mapSheetRowToChallan(row, index);
+          if (challan) byId.set(challan.challanNo ? JSON.stringify([challan.vehicleId, challan.challanNo]) : challan.id, { ...challan, _sheetName: name });
+        }));
         const currentChallans = load(KEYS.CHALLANS);
+        const mappedChallans = mergeChallanSheetRecords(currentChallans, [...byId.values()]);
         if (JSON.stringify(currentChallans) !== JSON.stringify(mappedChallans)) {
           localStorage.setItem(KEYS.CHALLANS, JSON.stringify(mappedChallans));
           changed = true;
         }
+        for (const ch of mappedChallans.filter(ch => ch._pendingSheetWrite)) {
+          await sendToSheet({ action: isChallanSubmitted(ch) && ch.actualDate ? 'challan_submit' : 'update', sheetName: ch._sheetName || 'Challan', keyField: ch._sheetKeyField || 'Challan No', keyValue: ch._sheetKeyField === 'Challan ID' ? ch.id : ch._sheetOriginalNo || ch.challanNo, data: mapChallanToSheet(ch) });
+        }
+      }
+
+      const beforeChallans = load(KEYS.CHALLANS);
+      const beforePayments = load(KEYS.PAYMENTS);
+      const reconciledChallans = reconcileChallanPayments(beforeChallans, beforePayments);
+      if (JSON.stringify(beforePayments) !== JSON.stringify(reconciledChallans.payments)) {
+        localStorage.setItem(KEYS.PAYMENTS, JSON.stringify(reconciledChallans.payments));
+        changed = true;
+      }
+      if (JSON.stringify(beforeChallans) !== JSON.stringify(reconciledChallans.challans)) {
+        localStorage.setItem(KEYS.CHALLANS, JSON.stringify(reconciledChallans.challans));
+        changed = true;
+        for (const ch of reconciledChallans.challans) {
+          const previous = beforeChallans.find(old => old.id === ch.id);
+          if (JSON.stringify(previous) === JSON.stringify(ch)) continue;
+          await sendToSheet({ action: 'update', sheetName: ch._sheetName || 'Challan', keyField: ch._sheetKeyField || 'Challan No', keyValue: ch._sheetKeyField === 'Challan ID' ? ch.id : ch.challanNo, data: mapChallanToSheet(ch) });
+        }
+      }
+      if (paymentSheet && Array.isArray(paymentSheet.data)) {
+        const acknowledged = new Set(paymentSheet.data.map(mapSheetRowToPayment).filter(Boolean).map(paymentKey));
+        for (const payment of reconciledChallans.payments.filter(isChallanPayment)) {
+          if (!acknowledged.has(paymentKey(payment))) await sendToSheet({ action: 'update', sheetName: 'Payment', keyField: 'id', keyValue: payment.id, data: paymentSheetRow(payment) });
+        }
       }
 
       // 6. Fastags
-      const fastagSheet = getSheetDataFromRemote(remoteData, ['Fastag Details', 'Fastags', 'fastag', 'Fastag']);
+      const fastagSheet = getSheetDataFromRemote(remoteData, ['Fastag', 'Fastag Details', 'Fastags', 'fastag']);
       if (fastagSheet && Array.isArray(fastagSheet.data)) {
         const mappedFastags = fastagSheet.data.map(mapSheetRowToFastag).filter(Boolean);
         const currentFastags = load(KEYS.FASTAGS);
-        if (JSON.stringify(currentFastags) !== JSON.stringify(mappedFastags)) {
-          localStorage.setItem(KEYS.FASTAGS, JSON.stringify(mappedFastags));
+        const mergedFastags = mergeFastagSheetRecords(currentFastags, mappedFastags);
+        if (JSON.stringify(currentFastags) !== JSON.stringify(mergedFastags)) {
+          localStorage.setItem(KEYS.FASTAGS, JSON.stringify(mergedFastags));
           changed = true;
         }
       }
@@ -1611,6 +1698,7 @@ export const syncAllFromSheets = async (silent = false) => {
     return false;
   } finally {
     isSyncing = false;
+    finishActiveSync();
   }
 };
 
@@ -2942,7 +3030,7 @@ export const submitDelivery = async (deliveryInput) => {
     };
     payments.push(newPay);
     save(KEYS.PAYMENTS, payments);
-    sendToSheet({ action: 'add', sheetName: 'Payment', data: mapPaymentToSheet(newPay, load(KEYS.CARS)) });
+    sendToSheet({ action: 'add', sheetName: 'Payment', data: paymentSheetRow(newPay) });
   }
 
   // Update repair status
@@ -3011,7 +3099,10 @@ export const updateDelivery = async (repairNo, updates) => {
 // ─── PAYMENTS ─────────────────────────────────────────────────────────────────
 export const getPayments = async () => {
   await delay();
-  return load(KEYS.PAYMENTS);
+  const payments = load(KEYS.PAYMENTS);
+  const normalized = payments.map(payment => ({ ...payment, paymentStatus: normalizePaymentStatus(payment.paymentStatus) || 'Payment Pending' }));
+  if (JSON.stringify(payments) !== JSON.stringify(normalized)) localStorage.setItem(KEYS.PAYMENTS, JSON.stringify(normalized));
+  return normalized;
 };
 
 // Read payment-related source records without running any source-page mutations.
@@ -3035,7 +3126,7 @@ export const completeEmiForPayment = async (vehicleId) => {
   if (existing) return existing;
   payments.push(record);
   save(KEYS.PAYMENTS, payments);
-  await sendToSheet({ action: 'update', sheetName: 'Payment', keyField: 'id', keyValue: record.id, data: mapPaymentToSheet(record, load(KEYS.CARS)) });
+  await sendToSheet({ action: 'update', sheetName: 'Payment', keyField: 'id', keyValue: record.id, data: paymentSheetRow(record) });
   await sendEmiInstallmentSubmitted(record, car);
   return record;
 };
@@ -3114,18 +3205,20 @@ const markPaidInstallmentsInSheet = (cars, payments) => {
 };
 
 export const updatePayment = async (reference, updates) => {
+  if (updates.paymentStatus !== undefined) updates = { ...updates, paymentStatus: normalizePaymentStatus(updates.paymentStatus) };
   const payments = load(KEYS.PAYMENTS);
   const idx = payments.findIndex(p => p.id === reference || p.paymentNo === reference || p.repairNo === reference);
   if (idx === -1) throw new Error('Payment not found');
   const original = payments[idx];
-  if (isEmiPayment(original) && original.paymentStatus === 'Payment Completed' && updates.paymentStatus === 'Payment Pending') {
-    throw new Error('A confirmed EMI payment cannot be reopened.');
+  if ((isEmiPayment(original) || isChallanPayment(original)) && normalizePaymentStatus(original.paymentStatus) === 'Payment Completed' && updates.paymentStatus === 'Payment Pending') {
+    throw new Error('A confirmed payment cannot be reopened.');
   }
   const now = createTimestamp();
   payments[idx] = { ...original, ...updates, updatedAt: now };
   payments[idx].paidAt = payments[idx].paymentStatus === 'Payment Completed' ? (updates.paidAt || original.paidAt || now) : '';
   save(KEYS.PAYMENTS, payments);
-  await sendToSheet({ action: 'update', sheetName: 'Payment', keyField: isEmiPayment(original) ? 'id' : 'repairNo', keyValue: isEmiPayment(original) ? original.id : original.repairNo, data: mapPaymentToSheet(payments[idx], load(KEYS.CARS)) });
+  const paymentUsesId = isEmiPayment(original) || isChallanPayment(original);
+  await sendToSheet({ action: 'update', sheetName: 'Payment', keyField: paymentUsesId ? 'id' : 'repairNo', keyValue: paymentUsesId ? original.id : original.repairNo, data: paymentSheetRow(payments[idx]) });
   if (isEmiPayment(original)) {
     const cars = load(KEYS.CARS);
     const updated = applyEmiPayments(cars, payments).find(c => c.vehicleId === original.vehicleId);
@@ -3133,6 +3226,11 @@ export const updatePayment = async (reference, updates) => {
     if (updated && updated !== current) await updateCar(updated.vehicleId, updated);
     if (payments[idx].paymentStatus === 'Payment Completed' && original.paymentStatus !== 'Payment Completed') {
       await sendEmiInstallmentPaid(payments[idx], updated || current);
+    }
+  } else if (isChallanPayment(original)) {
+    const current = load(KEYS.CHALLANS).find(ch => ch.challanNo === original.challanNo && ch.vehicleId === original.vehicleId);
+    if (current && payments[idx].paymentStatus === 'Payment Completed') {
+      await updateChallan(current.id, { challanStatus: 'Completed', paymentStatus: 'Paid', paymentDate: payments[idx].paymentDate || payments[idx].paidAt, paymentReceipt: payments[idx].paymentReceipt || current.paymentReceipt || '', transactionId: payments[idx].transactionId || current.transactionId || '' });
     }
   } else if (payments[idx].paymentStatus === 'Payment Completed') {
     const repairs = load(KEYS.REPAIRS);
@@ -3148,77 +3246,8 @@ export const updatePayment = async (reference, updates) => {
 };
 
 // ─── MAPPER FOR "Challan Details" SHEET ───────────────────────────────────────
-export const mapChallanToSheet = (ch) => ({
-  "Timestamp": ch.timestamp || ch.createdAt || createTimestamp(),
-  "Challan ID": ch.id || '',
-  "Challan No": ch.challanNo || '',
-  "Vehicle ID": ch.vehicleId || '',
-  "Car Name": ch.carName || '',
-  "Firm Name": ch.firmName || '',
-  "Reg. No": ch.registrationNo || '',
-  "Fuel": ch.fuelType || '',
-  "Owner": ch.owner || '',
-  "Date of Challan": ch.dateOfChallan || '',
-  "Reason of Challan": ch.reasonOfChallan || '',
-  "Who is Driver": ch.driverName || '',
-  "Driver Mobile": ch.driverMobile || '',
-  "Challan Amount": ch.challanAmount || '',
-  "Location / Authority": ch.location || '',
-  "Payment Status": ch.paymentStatus || 'Pending',
-  "Payment Date": ch.paymentDate || '',
-  "Transaction ID": ch.transactionId || '',
-  "Challan Document": typeof ch.documentUrl === 'string' ? ch.documentUrl : (ch.documentUrl?.url || ''),
-  "Remarks": ch.remarks || '',
-});
+export { mapChallanToSheet, mapSheetRowToChallan };
 
-export const mapSheetRowToChallan = (row, index) => {
-  if (!row || typeof row !== 'object') return null;
-  const get = (...keys) => {
-    for (const k of keys) {
-      if (row[k] !== undefined && row[k] !== null && String(row[k]).trim() !== '') {
-        return String(row[k]).trim();
-      }
-      const target = k.toLowerCase().replace(/[^a-z0-9]/g, '');
-      for (const [rk, rv] of Object.entries(row)) {
-        if (rk.toLowerCase().replace(/[^a-z0-9]/g, '') === target && rv !== undefined && rv !== null && String(rv).trim() !== '') {
-          return String(rv).trim();
-        }
-      }
-    }
-    return '';
-  };
-
-  const challanNo = get('Challan No', 'challanNo', 'CHALLAN NO', 'Challan Number');
-  const vehicleId = get('Vehicle ID', 'vehicleId', 'VEHICLE ID');
-  const regNo = get('Reg. No', 'Reg No', 'registrationNo', 'REGISTRATION NO.');
-  if (!challanNo && !vehicleId && !regNo) return null;
-
-  return {
-    id: get('Challan ID', 'id') || `CH-${Date.now()}-${index}`,
-    challanNo: challanNo || `CH-${String(index + 1).padStart(4, '0')}`,
-    vehicleId: vehicleId || '',
-    carName: get('Car Name', 'carName', 'NAME OF CAR / Vehicle'),
-    firmName: get('Firm Name', 'firmName'),
-    registrationNo: regNo,
-    fuelType: get('Fuel', 'fuelType', 'FUEL TYPE'),
-    owner: get('Owner', 'owner', 'Name Of The Owner'),
-    dateOfChallan: get('Date of Challan', 'dateOfChallan', 'date'),
-    reasonOfChallan: get('Reason of Challan', 'reasonOfChallan', 'reason'),
-    driverName: get('Who is Driver', 'driverName', 'driver'),
-    driverMobile: get('Driver Mobile', 'driverMobile'),
-    challanAmount: get('Challan Amount', 'challanAmount', 'amount'),
-    location: get('Location / Authority', 'location', 'authority'),
-    paymentStatus: get('Payment Status', 'paymentStatus') || 'Pending',
-    paymentDate: get('Payment Date', 'paymentDate'),
-    transactionId: get('Transaction ID', 'transactionId'),
-    documentUrl: get('Challan Document', 'documentUrl', 'document'),
-    remarks: get('Remarks', 'remarks'),
-    timestamp: get('Timestamp', 'timestamp') || createTimestamp(),
-    createdAt: get('Timestamp', 'createdAt') || createTimestamp(),
-  };
-};
-
-// ─── CHALLANS CRUD ────────────────────────────────────────────────────────────
 export const getChallans = async () => {
   await delay();
   return load(KEYS.CHALLANS);
@@ -3230,8 +3259,13 @@ export const addChallan = async (challanData) => {
   const id = `ch_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const newChallan = {
     ...challanData,
+    challanNo: generateChallanNo([...challans, ...load(KEYS.PAYMENTS)]),
     id,
-    paymentStatus: challanData.paymentStatus || 'Pending',
+    _sheetKeyField: 'Challan No',
+    _pendingSheetWrite: true,
+    paymentStatus: challanPaymentStatus(challanData.paymentStatus),
+    challanStatus: 'Pending',
+    actualDate: '',
     timestamp: now,
     createdAt: now,
   };
@@ -3240,169 +3274,225 @@ export const addChallan = async (challanData) => {
 
   await sendToSheet({
     action: 'add',
-    sheetName: 'Challan Details',
+    sheetName: 'Challan',
     data: mapChallanToSheet(newChallan)
   });
 
   return newChallan;
 };
 
-export const updateChallan = async (id, updates) => {
+export const updateChallan = async (id, updates, { submitToPayment = false } = {}) => {
   const challans = load(KEYS.CHALLANS);
   const idx = challans.findIndex(c => c.id === id);
   if (idx === -1) throw new Error('Challan record not found');
   const now = createTimestamp();
-  challans[idx] = { ...challans[idx], ...updates, updatedAt: now };
+  const original = challans[idx];
+  challans[idx] = { ...challans[idx], ...updates, paymentStatus: challanPaymentStatus(updates.paymentStatus || challans[idx].paymentStatus), actualDate: isChallanSubmitted(original) ? original.actualDate || updates.actualDate || '' : updates.actualDate || '', _pendingSheetWrite: true, _sheetOriginalNo: original._sheetOriginalNo || original.challanNo, updatedAt: now };
   save(KEYS.CHALLANS, challans);
 
   await sendToSheet({
-    action: 'update',
-    sheetName: 'Challan Details',
-    keyField: 'Challan ID',
-    keyValue: id,
+    action: submitToPayment ? 'challan_submit' : 'update',
+    sheetName: challans[idx]._sheetName || 'Challan',
+    keyField: original._sheetKeyField || 'Challan No',
+    keyValue: original._sheetKeyField === 'Challan ID' ? original.id : original.challanNo,
     data: mapChallanToSheet(challans[idx])
   });
 
   return challans[idx];
 };
 
+export const submitChallanForPayment = async id => {
+  const challan = load(KEYS.CHALLANS).find(ch => ch.id === id);
+  if (!challan) throw new Error('Challan record not found');
+  const payments = load(KEYS.PAYMENTS);
+  if (payments.some(p => isChallanPayment(p) && p.challanNo === challan.challanNo && p.vehicleId !== challan.vehicleId)) throw new Error('This challan number is already used by another vehicle.');
+  let payment = payments.find(p => isChallanPayment(p) && p.challanNo === challan.challanNo && p.vehicleId === challan.vehicleId);
+  if (!payment) {
+    payment = createChallanPayment(challan, createTimestamp());
+    payments.push(payment);
+    save(KEYS.PAYMENTS, payments);
+  }
+  await sendToSheet({ action: 'update', sheetName: 'Payment', keyField: 'id', keyValue: payment.id, data: paymentSheetRow(payment) });
+  await updateChallan(id, { challanStatus: 'Completed', actualDate: isChallanSubmitted(challan) ? challan.actualDate || payment.readyAt : payment.readyAt }, { submitToPayment: true });
+  return payment;
+};
+
 export const deleteChallan = async (id) => {
   const challans = load(KEYS.CHALLANS);
   const target = challans.find(c => c.id === id || c.challanNo === id);
+  if (target && isChallanSubmitted(target)) throw new Error('Submitted challans must be kept with their payment records.');
   const filtered = challans.filter(c => c.id !== id && c.challanNo !== id);
   save(KEYS.CHALLANS, filtered);
 
   if (target) {
-    const keyVal = target.id || id;
+    const keyField = target._sheetKeyField || 'Challan No';
+    const keyVal = keyField === 'Challan ID' ? target.id : target.challanNo;
     await sendToSheet({
       action: 'delete',
-      sheetName: 'Challan Details',
-      keyField: 'Challan ID',
+      sheetName: target._sheetName || 'Challan',
+      keyField,
       keyValue: keyVal,
-      data: { 'Challan ID': keyVal }
+      data: { [keyField]: keyVal }
     });
   }
   return true;
 };
 
-// ─── MAPPER FOR "Fastag Details" SHEET ────────────────────────────────────────
-export const mapFastagToSheet = (ft) => ({
-  "Timestamp": ft.timestamp || ft.createdAt || createTimestamp(),
-  "Vehicle ID": ft.vehicleId || '',
-  "Car Name": ft.carName || '',
-  "Firm Name": ft.firmName || '',
-  "Reg. No": ft.registrationNo || '',
-  "Fuel": ft.fuelType || '',
-  "Owner": ft.owner || '',
-  "Fastag Status": ft.fastagStatus || 'Active',
-  "Tag ID": ft.tagId || '',
-  "Issuing Bank": ft.bankName || '',
-  "Vehicle Class": ft.vehicleClass || 'VC4',
-  "Linked Mobile": ft.linkedMobile || '',
-  "Wallet ID": ft.walletId || '',
-  "Balance": ft.balance || '0',
-  "Low Balance Limit": ft.lowBalanceLimit || '200',
-  "Activation Date": ft.activationDate || '',
-  "Expiry Date": ft.expiryDate || '',
-  "Barcode Document": typeof ft.documentUrl === 'string' ? ft.documentUrl : (ft.documentUrl?.url || ''),
-  "Remarks": ft.remarks || '',
-});
+// ─── FASTAG SHEET RE-EXPORTS & CRUD ───────────────────────────────────────────
+export { mapFastagToSheet, mapSheetRowToFastag };
 
-export const mapSheetRowToFastag = (row, index) => {
-  if (!row || typeof row !== 'object') return null;
-  const get = (...keys) => {
-    for (const k of keys) {
-      if (row[k] !== undefined && row[k] !== null && String(row[k]).trim() !== '') {
-        return String(row[k]).trim();
-      }
-      const target = k.toLowerCase().replace(/[^a-z0-9]/g, '');
-      for (const [rk, rv] of Object.entries(row)) {
-        if (rk.toLowerCase().replace(/[^a-z0-9]/g, '') === target && rv !== undefined && rv !== null && String(rv).trim() !== '') {
-          return String(rv).trim();
-        }
-      }
-    }
-    return '';
-  };
+const matchesFastagVehicle = (f, vehicleId, registrationNo) =>
+  (vehicleId && f.vehicleId && f.vehicleId === vehicleId)
+  || (registrationNo && f.registrationNo && f.registrationNo === registrationNo);
 
-  const vehicleId = get('Vehicle ID', 'vehicleId', 'VEHICLE ID');
-  const regNo = get('Reg. No', 'Reg No', 'registrationNo', 'REGISTRATION NO.');
-  const tagId = get('Tag ID', 'tagId', 'TAG ID');
-  if (!vehicleId && !regNo && !tagId) return null;
-
-  return {
-    id: get('id') || `FT-${vehicleId || regNo || index}`,
-    vehicleId: vehicleId || '',
-    carName: get('Car Name', 'carName', 'NAME OF CAR / Vehicle'),
-    firmName: get('Firm Name', 'firmName'),
-    registrationNo: regNo,
-    fuelType: get('Fuel', 'fuelType', 'FUEL TYPE'),
-    owner: get('Owner', 'owner', 'Name Of The Owner'),
-    fastagStatus: get('Fastag Status', 'fastagStatus', 'status') || 'Active',
-    tagId: tagId || '',
-    bankName: get('Issuing Bank', 'bankName', 'bank'),
-    vehicleClass: get('Vehicle Class', 'vehicleClass') || 'VC4',
-    linkedMobile: get('Linked Mobile', 'linkedMobile', 'mobile'),
-    walletId: get('Wallet ID', 'walletId'),
-    balance: get('Balance', 'balance') || '0',
-    lowBalanceLimit: get('Low Balance Limit', 'lowBalanceLimit') || '200',
-    activationDate: get('Activation Date', 'activationDate'),
-    expiryDate: get('Expiry Date', 'expiryDate'),
-    documentUrl: get('Barcode Document', 'documentUrl', 'document'),
-    remarks: get('Remarks', 'remarks'),
-    timestamp: get('Timestamp', 'timestamp') || createTimestamp(),
-    createdAt: get('Timestamp', 'createdAt') || createTimestamp(),
-  };
-};
-
-// ─── FASTAG CRUD ──────────────────────────────────────────────────────────────
 export const getFastags = async () => {
   await delay();
-  return load(KEYS.FASTAGS);
+  return selectLatestFastags(load(KEYS.FASTAGS));
+};
+
+export const getFastagHistory = async (carOrVehicleId = null) => {
+  await delay();
+  const all = load(KEYS.FASTAGS);
+  return carOrVehicleId ? getVehicleFastagHistory(all, carOrVehicleId) : all;
 };
 
 export const saveFastag = async (fastagData) => {
   const fastags = load(KEYS.FASTAGS);
   const now = createTimestamp();
-  const idx = fastags.findIndex(f => (fastagData.vehicleId && f.vehicleId === fastagData.vehicleId) || (fastagData.registrationNo && f.registrationNo === fastagData.registrationNo));
+  const matchingIndexes = fastags
+    .map((f, i) => (matchesFastagVehicle(f, fastagData.vehicleId, fastagData.registrationNo) ? i : -1))
+    .filter(i => i !== -1);
+  const openIndex = [...matchingIndexes].reverse().find(i => !isFastagRenewed(fastags[i]));
+  const idx = openIndex !== undefined ? openIndex : matchingIndexes[matchingIndexes.length - 1];
 
   let savedRecord;
-  if (idx !== -1) {
+  if (idx !== undefined && idx !== -1) {
+    const existing = fastags[idx];
+    const expiryDate = fastagData.expiryDate !== undefined ? fastagData.expiryDate : (existing.expiryDate || '');
+    const renewed = isFastagRenewed(existing);
+    const plannedDate = renewed ? (existing.plannedDate || existing.expiryDate || '') : expiryDate;
     savedRecord = {
-      ...fastags[idx],
+      ...existing,
       ...fastagData,
-      fastagStatus: fastagData.fastagStatus || 'Active',
+      expiryDate,
+      plannedDate,
+      actualDate: existing.actualDate || '',
+      delay: renewed ? existing.delay : '',
+      fastagStatus: fastagData.fastagStatus || existing.fastagStatus || 'Active',
       updatedAt: now,
+      _pendingSheetWrite: true,
     };
     fastags[idx] = savedRecord;
     save(KEYS.FASTAGS, fastags);
 
     await sendToSheet({
       action: 'update',
-      sheetName: 'Fastag Details',
+      sheetName: FASTAG_SHEET_NAME,
       keyField: 'Vehicle ID',
       keyValue: savedRecord.vehicleId,
       data: mapFastagToSheet(savedRecord)
     });
   } else {
+    const expiryDate = fastagData.expiryDate || '';
     savedRecord = {
       ...fastagData,
       id: fastagData.id || `ft_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      expiryDate,
+      plannedDate: expiryDate,
+      actualDate: '',
+      delay: '',
       fastagStatus: fastagData.fastagStatus || 'Active',
       timestamp: now,
       createdAt: now,
+      _pendingSheetWrite: true,
     };
     fastags.push(savedRecord);
     save(KEYS.FASTAGS, fastags);
 
     await sendToSheet({
       action: 'add',
-      sheetName: 'Fastag Details',
+      sheetName: FASTAG_SHEET_NAME,
       data: mapFastagToSheet(savedRecord)
     });
   }
 
   return savedRecord;
+};
+
+export const renewFastag = async (vehicleId, renewalData = {}) => {
+  const fastags = load(KEYS.FASTAGS);
+  const now = createTimestamp();
+  const matchingIndexes = fastags
+    .map((f, i) => (matchesFastagVehicle(f, vehicleId, renewalData.registrationNo) ? i : -1))
+    .filter(i => i !== -1);
+  const openIndex = [...matchingIndexes].reverse().find(i => !isFastagRenewed(fastags[i]));
+  const idx = openIndex !== undefined ? openIndex : matchingIndexes[matchingIndexes.length - 1];
+  if (idx === undefined || idx === -1) {
+    throw new Error('Fastag record not found for renewal.');
+  }
+
+  const current = fastags[idx];
+  const plannedDate = current.plannedDate || current.expiryDate || '';
+  const renewalTimestamp = renewalData.actualDate || now;
+  const newExpiryDate = String(renewalData.newExpiryDate || '').trim();
+  const closedRecord = {
+    ...current,
+    actualDate: current.actualDate || renewalTimestamp,
+    delay: computeFastagDelayDays(plannedDate, current.actualDate || renewalTimestamp),
+    remarks: !newExpiryDate && renewalData.remarks !== undefined ? renewalData.remarks : current.remarks,
+    documentUrl: !newExpiryDate && renewalData.documentUrl ? renewalData.documentUrl : current.documentUrl,
+    updatedAt: now,
+    _pendingSheetWrite: true,
+  };
+  fastags[idx] = closedRecord;
+
+  let nextRecord = null;
+  if (newExpiryDate) {
+    nextRecord = {
+      ...current,
+      ...renewalData,
+      id: `ft_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      vehicleId: current.vehicleId || vehicleId,
+      registrationNo: current.registrationNo || renewalData.registrationNo || '',
+      carName: current.carName || renewalData.carName || '',
+      firmName: current.firmName || renewalData.firmName || '',
+      fuelType: current.fuelType || renewalData.fuelType || '',
+      owner: current.owner || renewalData.owner || '',
+      expiryDate: newExpiryDate,
+      plannedDate: newExpiryDate,
+      actualDate: '',
+      delay: '',
+      fastagStatus: renewalData.fastagStatus || 'Active',
+      timestamp: renewalTimestamp,
+      createdAt: renewalTimestamp,
+      updatedAt: now,
+      _pendingSheetWrite: true,
+    };
+    delete nextRecord._row;
+    delete nextRecord.newExpiryDate;
+    fastags.push(nextRecord);
+  }
+
+  save(KEYS.FASTAGS, fastags);
+
+  const sheetPayload = {
+    ...mapFastagToSheet(nextRecord || closedRecord),
+    'Actual': closedRecord.actualDate,
+    'Planned': plannedDate,
+    'Expiry Date': current.expiryDate || plannedDate,
+    'New Expiry Date': newExpiryDate,
+    'New Timestamp': renewalTimestamp,
+  };
+
+  await sendToSheet({
+    action: 'renew_fastag',
+    sheetName: FASTAG_SHEET_NAME,
+    keyField: 'Vehicle ID',
+    keyValue: current.vehicleId || vehicleId,
+    data: sheetPayload,
+  });
+
+  return { renewed: closedRecord, nextCycle: nextRecord };
 };
 
 export const deleteFastag = async (vehicleId) => {
@@ -3415,7 +3505,7 @@ export const deleteFastag = async (vehicleId) => {
     const keyVal = target.vehicleId || vehicleId;
     await sendToSheet({
       action: 'delete',
-      sheetName: 'Fastag Details',
+      sheetName: FASTAG_SHEET_NAME,
       keyField: 'Vehicle ID',
       keyValue: keyVal,
       data: { 'Vehicle ID': keyVal }

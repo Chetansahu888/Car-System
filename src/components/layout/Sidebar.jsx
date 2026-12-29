@@ -12,6 +12,7 @@ import {
   getPayments, getCars, getChallans, getFastags, onStoreUpdate, checkHasEmi
 } from '../../store/dataStore';
 import { isStage1Completed, isStage2Completed, isStage3Completed, isStage4Pending } from '../../utils/claimWorkflow';
+import { isChallanSubmitted } from '../../utils/challanWorkflow';
 import { useAuth, PAGE_KEYS, ACCESS_LEVELS } from '../../context/AuthContext';
 
 const NAV_GROUPS = [
@@ -130,7 +131,7 @@ const Sidebar = ({ collapsed, setCollapsed, mobileOpen, setMobileOpen }) => {
           approvals: offers.filter(o => o.approvalStatus === 'Pending').length,
           deliveries: deliveries.filter(d => d.deliveryStatus === 'Delivery Pending').length,
           payments: payments.filter(p => p.paymentStatus === 'Payment Pending').length,
-          challans: challans.filter(c => c.paymentStatus === 'Pending').length,
+          challans: challans.filter(c => !isChallanSubmitted(c)).length,
           fastag: missingFastagCount > 0 ? missingFastagCount : undefined,
           activeEmis: activeEmiCount > 0 ? activeEmiCount : undefined,
         });

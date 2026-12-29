@@ -1,5 +1,5 @@
 // pages/VehicleOnEmi.jsx
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { Fragment, useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Clock, CreditCard, AlertTriangle, Eye, Edit2, CheckCircle,
@@ -7,9 +7,11 @@ import {
   CheckCircle2, TrendingUp, Filter, X, Shield, ArrowUpRight, FileSpreadsheet
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { getCars, getPayments, completeEmiForPayment, updateCar, onStoreUpdate, checkHasEmi, hasEmiRecord, syncAllFromSheets } from '../store/dataStore';
-import { formatDate, calcEmiDetails } from '../utils/dateUtils';
+import { getCars, getPayments, completeEmiForPayment, updateCar, updatePayment, onStoreUpdate, checkHasEmi, hasEmiRecord, syncAllFromSheets } from '../store/dataStore';
+import { formatDate, calcEmiDetails, toInputDate } from '../utils/dateUtils';
 import { isEmiPayment, paymentReference, getPaymentHistory, applyEmiPayments } from '../utils/emiWorkflow';
+import { emiGroupKey, groupEmiPayments } from '../utils/emiSchedule';
+import EmiInstallments from '../components/shared/EmiInstallments';
 import { useAuth, PAGE_KEYS } from '../context/AuthContext';
 import { ITEMS_PER_PAGE } from '../constants';
 import Badge from '../components/ui/Badge';
@@ -666,6 +668,41 @@ const RecordPaymentModal = ({ car, onClose, onSaved }) => {
 };
 
 // ─── MAIN COMPONENT ───────────────────────────────────────────────────────────
+const EditEmiPaymentModal = ({ payment, onClose, onSaved }) => {
+  const [form, setForm] = useState({
+    paymentDate: toInputDate(payment.paymentDate || payment.paidAt),
+    paymentMode: payment.paymentMode || '',
+    transactionId: payment.transactionId || payment.utr || '',
+    notes: payment.notes || '',
+  });
+  const [saving, setSaving] = useState(false);
+  const set = (field, value) => setForm(previous => ({ ...previous, [field]: value }));
+  const save = async event => {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      await updatePayment(payment.id || paymentReference(payment), form);
+      toast.success('EMI payment details updated');
+      onSaved();
+      onClose();
+    } catch (error) {
+      toast.error(error.message || 'Could not update payment details');
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <form onSubmit={save}>
+      <p>{paymentReference(payment)} · EMI #{payment.installmentNo} · ₹{Number(payment.billAmount).toLocaleString('en-IN')}</p>
+      <FormField label="Payment date" required><input className="form-input" type="date" required value={form.paymentDate} onChange={event => set('paymentDate', event.target.value)} /></FormField>
+      <FormField label="Payment mode"><input className="form-input" value={form.paymentMode} onChange={event => set('paymentMode', event.target.value)} placeholder="Bank transfer, UPI, cheque..." /></FormField>
+      <FormField label="Transaction / UTR"><input className="form-input" value={form.transactionId} onChange={event => set('transactionId', event.target.value)} /></FormField>
+      <FormField label="Remarks"><textarea className="form-input" value={form.notes} onChange={event => set('notes', event.target.value)} /></FormField>
+      <div className="modal-footer"><button type="button" className="btn btn-outline" disabled={saving} onClick={onClose}>Cancel</button><button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save payment details'}</button></div>
+    </form>
+  );
+};
+
 const VehicleOnEmi = () => {
   const navigate = useNavigate();
   const { canEditPage, isAdmin } = useAuth();
@@ -679,7 +716,12 @@ const VehicleOnEmi = () => {
   const [emiPayments, setEmiPayments] = useState([]);
   const [bankFilter, setBankFilter] = useState('all');
   const [page, setPage] = useState(1);
-  const canManageEmi = canEdit && tab === 'active' && emiSubTab === 'pending';
+  const canManageEmi = canEdit;
+  const canEditPayment = canEdit && canEditPage(PAGE_KEYS.PAYMENT);
+  const [expandedLoans, setExpandedLoans] = useState({});
+  const toggleLoan = key => setExpandedLoans(previous => ({ ...previous, [key]: !previous[key] }));
+  const [editPayment, setEditPayment] = useState(null);
+  const openPayment = payment => navigate(`/payment?tab=${payment.paymentStatus === 'Payment Completed' ? 'history' : 'pending'}&search=${encodeURIComponent(paymentReference(payment))}`);
   const showPlannedDate = tab === 'active' && emiSubTab === 'pending';
 
   // Modals
@@ -753,7 +795,7 @@ const VehicleOnEmi = () => {
 
       // Tab filtering
       if (tab === 'active') {
-        if (!hasEmi || emi?.isCompleted || car.emiReadyForPayment) return false;
+        if (!hasEmi || emi?.isCompleted) return false;
       } else if (tab === 'due_soon') {
         if (!hasEmi || emi?.isCompleted || (!emi?.isDueSoon && !emi?.isOverdue)) return false;
       } else if (tab === 'completed') {
@@ -789,12 +831,27 @@ const VehicleOnEmi = () => {
 
   const paidEmiEntries = getPaymentHistory(emiPayments);
   const showingPaidHistory = tab === 'completed';
-  const completedEntries = (showingPaidHistory ? paidEmiEntries : emiPayments).filter(entry => {
+  const sentEntries = emiPayments;
+  const completedEntries = (showingPaidHistory ? paidEmiEntries : sentEntries).filter(entry => {
     const q = search.trim().toLowerCase();
-    return (bankFilter === 'all' || entry.garageName === bankFilter) && (!q || [entry.vehicleId, entry.vehicleName, entry.paymentNo, entry.garageName, entry.firmName].some(value => String(value || '').toLowerCase().includes(q)));
+    const car = cars.find(car => emiGroupKey(car) === emiGroupKey(entry));
+    return (bankFilter === 'all' || (entry.garageName || car?.hypothecationBank) === bankFilter) && (!q || [entry.vehicleId, entry.vehicleName, entry.emiNo, entry.paymentNo, entry.garageName, entry.firmName, car?.registrationNo, car?.carName, car?.hypothecationBank, car?.firmName].some(value => String(value || '').toLowerCase().includes(q)));
   });
+  const completedGroups = groupEmiPayments(completedEntries, cars);
+  // Preserve imported paid counts even when older individual receipts are unavailable.
+  if (showingPaidHistory) {
+    cars.filter(car => hasEmiRecord(car) && calcEmiDetails(car).paidEmis > 0).forEach(car => {
+      const key = emiGroupKey(car);
+      const q = search.trim().toLowerCase();
+      if (!completedGroups.some(group => group.key === key)
+        && (bankFilter === 'all' || car.hypothecationBank === bankFilter)
+        && (!q || [car.vehicleId, car.emiNo, car.carName, car.registrationNo, car.hypothecationBank, car.firmName].some(value => String(value || '').toLowerCase().includes(q)))) {
+        completedGroups.push({ key, car, payments: [] });
+      }
+    });
+  }
   const showingCompleted = showingPaidHistory || (tab === 'active' && emiSubTab === 'completed');
-  const totalPages = Math.ceil((showingCompleted ? completedEntries.length : filteredCars.length) / ITEMS_PER_PAGE);
+  const totalPages = Math.ceil((showingCompleted ? completedGroups.length : filteredCars.length) / ITEMS_PER_PAGE);
   const pagedCars = filteredCars.slice((page - 1) * ITEMS_PER_PAGE, page * ITEMS_PER_PAGE);
 
   return (
@@ -905,7 +962,7 @@ const VehicleOnEmi = () => {
             { key: 'active', label: 'Active EMIs', count: fleetStats.activeEmiCount },
             { key: 'due_soon', label: 'Due Soon (≤ 7 Days)', count: fleetStats.dueSoonCount, isAlert: fleetStats.dueSoonCount > 0 },
             { key: 'all', label: 'All EMI Vehicles', count: cars.filter(c => hasEmiRecord(c)).length },
-            { key: 'completed', label: 'Paid EMI History', count: paidEmiEntries.length },
+            { key: 'completed', label: 'Paid EMI History', count: new Set([...paidEmiEntries.map(emiGroupKey), ...cars.filter(car => hasEmiRecord(car) && calcEmiDetails(car).paidEmis > 0).map(emiGroupKey)]).size },
             { key: 'without_emi', label: 'Fleet Without EMI', count: cars.filter(c => !hasEmiRecord(c)).length },
           ].map(t => (
             <button
@@ -948,7 +1005,7 @@ const VehicleOnEmi = () => {
               <button key={item.key} type="button" role="tab" aria-selected={emiSubTab === item.key}
                 className={emiSubTab === item.key ? 'btn btn-primary btn-sm' : 'btn btn-outline btn-sm'}
                 onClick={() => { setEmiSubTab(item.key); setPage(1); setDetailModalCar(null); setEditModalCar(null); setPayModalCar(null); }}>
-                {item.label} ({item.key === 'pending' ? cars.filter(c => hasEmiRecord(c) && !calcEmiDetails(c).isCompleted && !c.emiReadyForPayment).length : emiPayments.length})
+                {item.label} ({item.key === 'pending' ? cars.filter(c => hasEmiRecord(c) && !calcEmiDetails(c).isCompleted).length : new Set(sentEntries.map(emiGroupKey)).size})
               </button>
             ))}
           </div>
@@ -1002,7 +1059,7 @@ const VehicleOnEmi = () => {
           </div>
 
           <div style={{ fontSize: 12.5, color: '#64748b', fontWeight: 600 }}>
-            Showing <strong>{showingCompleted ? completedEntries.length : filteredCars.length}</strong> {showingCompleted ? 'entries' : 'vehicles'}
+            Showing <strong>{showingCompleted ? completedGroups.length : filteredCars.length}</strong> vehicles
           </div>
         </div>
 
@@ -1013,23 +1070,37 @@ const VehicleOnEmi = () => {
               <SpeedingCarLoader size="medium" />
             </div>
           ) : showingCompleted ? (
-            completedEntries.length === 0 ? <EmptyState icon={CheckCircle2}
-              title={showingPaidHistory ? 'No confirmed EMI payments' : 'No completed EMI entries'}
+            completedGroups.length === 0 ? <EmptyState icon={CheckCircle2}
+              title={showingPaidHistory ? 'No confirmed EMI payments' : 'No submitted EMI entries'}
               message={showingPaidHistory ? 'EMI entries confirmed in Payment History will appear here.' : 'Complete an EMI entry from Active Pending EMI to send it to Payment.'} /> :
             <table className="data-table">
-              <thead><tr><th>Firm Name</th><th>EMI No</th><th>Payment Reference</th><th>Vehicle</th><th>Bank</th><th>Installment</th><th>Due Date</th><th>Amount</th><th>Payment Status</th>{showingPaidHistory && <th>Paid At</th>}{showingPaidHistory && <th>Remarks / UTR</th>}<th>Action</th></tr></thead>
-              <tbody>{completedEntries.slice((page - 1) * ITEMS_PER_PAGE, page * ITEMS_PER_PAGE).map(entry => (
-                <tr key={entry.id}>
-                  <td>{entry.firmName || '—'}</td><td style={{ whiteSpace: 'nowrap', fontFamily: 'monospace', fontWeight: 700 }}>{entry.emiNo || '—'}</td><td>{paymentReference(entry)}</td>
-                  <td>{entry.vehicleName}<div>{entry.vehicleId}</div></td><td>{entry.garageName}</td>
-                  <td>#{entry.installmentNo}</td><td>{formatDate(entry.dueDate)}</td>
-                  <td>₹{Number(entry.billAmount).toLocaleString('en-IN')}</td>
-                  <td><Badge label={entry.paymentStatus} variant={entry.paymentStatus === 'Payment Completed' ? 'success' : 'warning'} /></td>
-                  {showingPaidHistory && <td>{formatDate(entry.paymentDate || entry.paidAt)}</td>}
-                  {showingPaidHistory && <td>{entry.notes || '—'}</td>}
-                  <td><button type="button" className="btn btn-outline btn-sm" onClick={() => navigate('/payment')}>Open Payment</button></td>
-                </tr>
-              ))}</tbody>
+              <thead><tr><th>Firm Name</th><th>EMI No / Schedule</th><th>Vehicle</th><th>Bank</th><th>Installments</th><th>Amount</th><th>Details</th></tr></thead>
+              <tbody>{completedGroups.slice((page - 1) * ITEMS_PER_PAGE, page * ITEMS_PER_PAGE).map(group => {
+                const { car, key } = group;
+                const paidCount = Math.max(calcEmiDetails(car).paidEmis, group.payments.length);
+                const submittedPaidCount = getPaymentHistory(group.payments).length;
+                const awaitingCount = group.payments.length - submittedPaidCount;
+                const amount = showingPaidHistory ? (calcEmiDetails(car).paidAmount || group.payments.reduce((sum, payment) => sum + Number(payment.billAmount || 0), 0)) : group.payments.reduce((sum, payment) => sum + Number(payment.billAmount || 0), 0);
+                return (
+                  <Fragment key={key}>
+                    <tr>
+                      <td>{car.firmName || '—'}</td>
+                      <td><button type="button" className="emi-expand-button" aria-expanded={Boolean(expandedLoans[key])} aria-controls={`emi-group-${encodeURIComponent(key)}`} onClick={() => toggleLoan(key)}><ChevronRight size={15} style={{ transform: expandedLoans[key] ? 'rotate(90deg)' : undefined }} />{car.emiNo || 'EMI schedule'}</button></td>
+                      <td><strong>{car.carName}</strong><div>{car.vehicleId} · {car.registrationNo || '—'}</div></td>
+                      <td>{car.hypothecationBank || '—'}</td>
+                      <td>{showingPaidHistory ? `${paidCount} paid` : (
+                        <div>
+                          <div>{group.payments.length} submitted</div>
+                          <div style={{ fontSize: 11, color: '#64748b' }}>{submittedPaidCount} paid · {awaitingCount} awaiting payment</div>
+                        </div>
+                      )}</td>
+                      <td>₹{amount.toLocaleString('en-IN')}</td>
+                      <td><button type="button" className="btn btn-outline btn-sm" onClick={() => setDetailModalCar(car)}>Loan details</button></td>
+                    </tr>
+                    {expandedLoans[key] && <tr id={`emi-group-${encodeURIComponent(key)}`}><td colSpan={7} style={{ padding: 0 }}><EmiInstallments car={car} payments={emiPayments} mode={showingPaidHistory ? 'paid' : 'sent'} canEditPayment={canEditPayment} onEditPayment={setEditPayment} onOpenPayment={openPayment} /></td></tr>}
+                  </Fragment>
+                );
+              })}</tbody>
             </table>
           ) : pagedCars.length === 0 ? (
             <div style={{ padding: '40px 20px' }}>
@@ -1064,9 +1135,11 @@ const VehicleOnEmi = () => {
                   const hasEmi = hasEmiRecord(car);
                   const emi = hasEmi ? calcEmiDetails(car) : null;
                   const pct = emi && emi.totalEmis > 0 ? Math.min(100, Math.round((emi.paidEmis / emi.totalEmis) * 100)) : 0;
+                  const key = emiGroupKey(car);
 
                   return (
-                    <tr key={car.vehicleId}>
+                    <Fragment key={key}>
+                    <tr>
                       <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{car.firmName || '—'}</td>
                       <td>
                         <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#059669' }}>
@@ -1074,7 +1147,9 @@ const VehicleOnEmi = () => {
                         </span>
                       </td>
                       <td style={{ whiteSpace: 'nowrap', fontFamily: 'monospace', fontWeight: 700, color: '#059669' }}>
-                        {car.emiNo || '—'}
+                        {hasEmi ? <button type="button" className="emi-expand-button" aria-expanded={Boolean(expandedLoans[key])} aria-controls={`emi-group-${encodeURIComponent(key)}`} onClick={() => toggleLoan(key)}>
+                          <ChevronRight size={15} style={{ transform: expandedLoans[key] ? 'rotate(90deg)' : undefined }} />{car.emiNo || 'EMI schedule'}
+                        </button> : '—'}
                       </td>
                       <td>
                         <div style={{ fontWeight: 700, color: '#0f172a' }}>{car.carName}</div>
@@ -1240,6 +1315,12 @@ const VehicleOnEmi = () => {
                         </div>
                       </td>
                     </tr>
+                    {hasEmi && expandedLoans[key] && (
+                      <tr id={`emi-group-${encodeURIComponent(key)}`}><td colSpan={showPlannedDate ? 14 : 13} style={{ padding: 0 }}>
+                        <EmiInstallments car={car} payments={emiPayments} mode={tab === 'all' ? 'all' : 'pending'} canPay={canManageEmi} canEditPayment={canEditPayment} onPay={setPayModalCar} onEditPayment={setEditPayment} onOpenPayment={openPayment} />
+                      </td></tr>
+                    )}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -1288,6 +1369,11 @@ const VehicleOnEmi = () => {
       )}
 
       {/* 2. Edit Modal */}
+      {canEditPayment && editPayment && (
+        <Modal isOpen={true} title="Edit EMI payment details" onClose={() => setEditPayment(null)}>
+          <EditEmiPaymentModal payment={editPayment} onClose={() => setEditPayment(null)} onSaved={loadData} />
+        </Modal>
+      )}
       {canManageEmi && isAdmin && editModalCar && (
         <Modal
           isOpen={true}

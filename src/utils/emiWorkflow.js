@@ -2,8 +2,26 @@ import { addMonths, format } from 'date-fns';
 import { calcEmiDetails, parseAnyDate } from './dateUtils.js';
 
 export const isEmiPayment = payment => payment.sourceType === 'EMI';
+export const normalizePaymentStatus = value => {
+  const status = String(value ?? '').trim();
+  const key = status.toLowerCase().replace(/[^a-z]/g, '');
+  if (['completed', 'paymentcompleted', 'paid', 'paymentpaid'].includes(key)) return 'Payment Completed';
+  if (['pending', 'paymentpending', 'unpaid'].includes(key)) return 'Payment Pending';
+  return status;
+};
+// Keep the loan number separate from the reference identifying one installment.
+export const emiPaymentReference = payment => {
+  const reference = [payment?.paymentNo, payment?.uniqueNo, payment?.sourceNo, String(payment?.id || '').replace(/^pay_/, '')]
+    .find(value => /^EMI-\d+-\d+$/i.test(String(value || '')));
+  if (reference) return reference;
+  const installment = Number(payment?.installmentNo);
+  if (payment?.emiNo && Number.isInteger(installment) && installment > 0) {
+    return `${payment.emiNo}-${String(installment).padStart(4, '0')}`;
+  }
+  return payment?.paymentNo || payment?.emiNo || '';
+};
 export const paymentReference = payment => payment?.paymentNo || payment?.repairNo || payment?.id || '';
-export const getPaymentHistory = payments => payments.filter(payment => payment.paymentStatus === 'Payment Completed');
+export const getPaymentHistory = payments => payments.filter(payment => normalizePaymentStatus(payment.paymentStatus) === 'Payment Completed');
 
 export const createEmiPayment = (car, timestamp) => {
   const emi = calcEmiDetails(car);
@@ -29,7 +47,7 @@ export const createEmiPayment = (car, timestamp) => {
 // Replaying a confirmed payment must never count the same installment twice.
 export const applyEmiPayments = (cars, payments) => cars.map(car => {
   const completed = payments.filter(p => isEmiPayment(p) && p.vehicleId === car.vehicleId
-    && p.emiNo === car.emiNo && p.paymentStatus === 'Payment Completed');
+    && p.emiNo === car.emiNo && normalizePaymentStatus(p.paymentStatus) === 'Payment Completed');
   const latest = completed.sort((a, b) => Number(b.installmentNo) - Number(a.installmentNo))[0];
   if (!latest || Number(car.paidEmis) > Number(latest.installmentNo)) return car;
   const paidEmiAmount = Number(latest.basePaidAmount) + Number(latest.billAmount);

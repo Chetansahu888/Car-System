@@ -6,13 +6,182 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { parseAnyDate, daysUntil } from '../src/utils/dateUtils.js';
 import { generateEmiNo } from '../src/utils/idGenerator.js';
-import { mapSheetRowToPayment, mapPaymentToSheet, mergeSheetPayments } from '../src/utils/paymentSheet.js';
+import { mapSheetRowToPayment, mapPaymentToSheet, mergeSheetPayments, vehiclePayNumberUpdates } from '../src/utils/paymentSheet.js';
+import { resolvePaymentDetails, assignVehiclePayNumbers, vehiclePayKey } from '../src/utils/paymentDetails.js';
+import { buildGooglePaymentFormUrl, normalizePaymentStatus, getPaymentHistory, applyEmiPayments } from '../src/utils/emiWorkflow.js';
+import { buildEmiSchedule, filterEmiSchedule } from '../src/utils/emiSchedule.js';
 
 const loadAppsScript = () => {
   const context = vm.createContext({});
   vm.runInContext(fs.readFileSync('google-apps-script/Code.gs', 'utf8'), context);
   return context;
 };
+
+test('sheet Completed with Actual moves EMI to paid history and enables the next installment', () => {
+  const car = { vehicleId: 'CAR-0008', emiNo: 'EMI-0001', loanAmount: 720000, emiAmount: 15000, totalEmis: 48, paidEmis: 0, paidEmiAmount: 0, emiStartDate: '2026-12-11' };
+  const pending = { id: 'pay_EMI-0001-0001', paymentNo: 'EMI-0001-0001', sourceType: 'EMI', emiNo: 'EMI-0001', vehicleId: car.vehicleId, installmentNo: 1, basePaidEmis: 0, basePaidAmount: 0, billAmount: 15000, paymentStatus: 'Payment Pending', workflowStatus: 'Completed' };
+  const row = { ...pending, 'Payment Status': 'Completed', Actual: '12/29/2026', 'Date Of payment': '' };
+  const merged = mergeSheetPayments([pending], [row]);
+  assert.equal(merged[0].paymentStatus, 'Payment Completed', 'normal sheet status overrides stale internal Pending');
+  assert.equal(merged[0].paymentDate, '12/29/2026');
+  assert.equal(getPaymentHistory(merged).length, 1);
+  const updated = applyEmiPayments([car], merged)[0];
+  assert.equal(updated.paidEmis, 1);
+  assert.equal(updated.paidEmiAmount, '15000');
+  const schedule = buildEmiSchedule(updated, merged);
+  assert.equal(filterEmiSchedule(schedule, 'pending').length, 47);
+  assert.equal(schedule[1].canProcess, true);
+  assert.equal(schedule[1].dueDate, '2027-01-11');
+  assert.deepEqual(applyEmiPayments([updated], mergeSheetPayments(merged, [row])), [updated]);
+});
+
+test('payment status aliases are recognized without mistaking EMI submission for paid confirmation', () => {
+  for (const status of ['Completed', ' completed ', 'PAID', 'Payment Completed']) assert.equal(normalizePaymentStatus(status), 'Payment Completed');
+  const pending = mapSheetRowToPayment({ id: 'pending1', paymentStatus: 'Payment Pending', workflowStatus: 'Completed', Actual: '12/29/2026' });
+  assert.equal(pending.paymentStatus, 'Payment Pending');
+  assert.equal(pending.paymentDate, '');
+  assert.equal(getPaymentHistory([pending]).length, 0);
+});
+
+test('Apps Script recognizes Completed, preserves confirmation on retry and carries Actual as paid date', () => {
+  const ctx = loadAppsScript();
+  const normalized = ctx.normalizePaymentData({ paymentStatus: 'Payment Pending', 'Payment Status': 'Completed', Actual: '12/29/2026' });
+  assert.equal(normalized.paymentStatus, 'Payment Completed');
+  assert.equal(normalized['Payment Status'], 'Payment Completed');
+  assert.equal(normalized['Date Of payment'], '12/29/2026');
+  const sheet = makePaymentSheet([{ id: 'paid1', 'Payment Status': 'Completed', Actual: '12/29/2026' }]);
+  ctx.upsertPaymentRow(sheet, 6, paymentHeaders, ctx.normalizePaymentData({ id: 'paid1', paymentStatus: 'Payment Pending' }), 'id', 'paid1');
+  assert.equal(sheet.rows()[0]['Payment Status'], 'Completed');
+  assert.equal(sheet.rows()[0].Actual, '12/29/2026');
+});
+
+const paymentHeaders = ['Timestamp', 'Vehicle Pay Number', 'Unique Number', 'Vehicle Id', 'Firm Name', 'To Payment',
+  'Vehicle Name', 'Date Of payment', 'Bill Amount', 'Bill Image', 'Planned', 'Actual', 'Delay', 'Payment Status',
+  'id', 'paymentNo', 'sourceType', 'emiNo', 'installmentNo', 'createdAt'];
+
+const makePaymentSheet = (records = []) => {
+  const grid = Array.from({ length: 5 }, () => paymentHeaders.map(() => ''));
+  grid.push([...paymentHeaders]);
+  records.forEach(record => grid.push(paymentHeaders.map(header => record[header] ?? '')));
+  const row = r => { while (grid.length < r) grid.push(paymentHeaders.map(() => '')); return grid[r - 1]; };
+  const sheet = {
+    getDataRange: () => ({ getValues: () => grid.map(values => [...values]) }),
+    getLastRow: () => grid.length,
+    getMaxRows: () => 1000,
+    getRange: (r, c, nr = 1, nc = 1) => ({
+      getFormulas: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => {
+        const value = row(r + i)[c + j - 1];
+        return typeof value === 'string' && value.startsWith('=') ? value : '';
+      })),
+      setValue: value => { row(r)[c - 1] = value; },
+    }),
+    rows: () => grid.slice(6).map(values => Object.fromEntries(paymentHeaders.map((header, i) => [header, values[i]]))),
+  };
+  return sheet;
+};
+
+test('Apps Script maps older EMI payloads into normal Payment columns and corrects loan-only Unique Number', () => {
+  const ctx = loadAppsScript();
+  const normalized = ctx.normalizePaymentData({
+    id: 'pay_EMI-0001-0001', sourceType: 'EMI', emiNo: 'EMI-0001', installmentNo: 1,
+    'Unique Number': 'EMI-0001', vehiclePayNo: 'VPAY-0004', vehicleId: 'CAR-0008',
+    firmName: 'Purab', garageName: 'Test Bank', vehicleName: 'Test Car', billAmount: '15000',
+    paymentStatus: 'Payment Pending', timestamp: '12/29/2026 10:00:00',
+  });
+  assert.equal(normalized['Unique Number'], 'EMI-0001-0001');
+  assert.equal(normalized['Vehicle Pay Number'], 'VPAY-0004');
+  assert.equal(normalized['Vehicle Id'], 'CAR-0008');
+  assert.equal(normalized['Firm Name'], 'Purab');
+  assert.equal(normalized['To Payment'], 'Test Bank');
+  assert.equal(normalized['Bill Amount'], '15000');
+  assert.equal(normalized['Payment Status'], 'Payment Pending');
+  assert.equal(normalized.Timestamp, '12/29/2026 10:00:00');
+  assert.equal(normalized.id, 'pay_EMI-0001-0001');
+});
+
+test('Apps Script Payment retries update the same row and preserve paid status, IDs and formulas', () => {
+  const ctx = loadAppsScript();
+  const sheet = makePaymentSheet([{
+    id: 'original-id', 'Unique Number': 'EMI-0001-0001', 'Vehicle Pay Number': 'VPAY-0004',
+    'Payment Status': 'Payment Completed', 'Date Of payment': '2026-12-29',
+    Planned: '=A7+1', Delay: '=L7-K7', 'Bill Image': '=HYPERLINK("receipt")',
+  }]);
+  const data = ctx.normalizePaymentData({ id: 'retry-id', paymentNo: 'EMI-0001-0001',
+    emiNo: 'EMI-0001', vehiclePayNo: 'VPAY-9999', paymentStatus: 'Payment Pending', billAmount: '15000', billImage: 'replacement' });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.equal(ctx.upsertPaymentRow(sheet, 6, paymentHeaders, data, 'id', 'retry-id').action, 'updated');
+  }
+  assert.equal(sheet.rows().length, 1);
+  const saved = sheet.rows()[0];
+  assert.equal(saved.id, 'original-id');
+  assert.equal(saved['Vehicle Pay Number'], 'VPAY-0004');
+  assert.equal(saved['Payment Status'], 'Payment Completed');
+  assert.equal(saved['Date Of payment'], '2026-12-29');
+  assert.equal(saved.Planned, '=A7+1');
+  assert.equal(saved.Delay, '=L7-K7');
+  assert.equal(saved['Bill Image'], '=HYPERLINK("receipt")');
+});
+
+test('Apps Script saves each EMI installment separately using normal Payment columns', () => {
+  const ctx = loadAppsScript();
+  const sheet = makePaymentSheet();
+  for (const n of [1, 2]) {
+    const data = ctx.normalizePaymentData({ 'Unique Number': `EMI-0001-000${n}`, 'Vehicle Id': 'CAR-0008', 'Bill Amount': '15000' });
+    assert.equal(ctx.upsertPaymentRow(sheet, 6, paymentHeaders, data).action, 'added');
+  }
+  assert.deepEqual(sheet.rows().map(record => record['Unique Number']), ['EMI-0001-0001', 'EMI-0001-0002']);
+  assert.deepEqual(sheet.rows().map(record => record['Bill Amount']), ['15000', '15000']);
+});
+
+test('Apps Script leaves ambiguous duplicate Payment rows unchanged', () => {
+  const ctx = loadAppsScript();
+  const sheet = makePaymentSheet([{ 'Unique Number': 'EMI-0001-0001' }, { 'Unique Number': 'EMI-0001-0001' }]);
+  const before = JSON.stringify(sheet.rows());
+  const result = ctx.upsertPaymentRow(sheet, 6, paymentHeaders, ctx.normalizePaymentData({ 'Unique Number': 'EMI-0001-0001', 'Bill Amount': '15000' }));
+  assert.equal(result.status, 'error');
+  assert.equal(JSON.stringify(sheet.rows()), before);
+});
+
+test('Apps Script keeps repair payments in their existing normal row', () => {
+  const ctx = loadAppsScript();
+  const sheet = makePaymentSheet([{ 'Unique Number': 'REP-0002', 'To Payment': 'Original Garage', Actual: '12/28/2026 10:00:00' }]);
+  const data = ctx.normalizePaymentData({ repairNo: 'REP-0002', garageName: 'Original Garage', billAmount: '8654', paymentStatus: 'Payment Completed', paymentDate: '2026-12-29' });
+  assert.equal(ctx.upsertPaymentRow(sheet, 6, paymentHeaders, data, 'repairNo', 'REP-0002').action, 'updated');
+  assert.equal(sheet.rows().length, 1);
+  assert.equal(sheet.rows()[0]['Payment Status'], 'Payment Completed');
+  assert.equal(sheet.rows()[0]['Bill Amount'], '8654');
+  assert.equal(sheet.rows()[0].Actual, '12/28/2026 10:00:00');
+});
+
+test('VPAY assignments retain saved numbers when older records arrive', () => {
+  const saved = { id: 'pay1', vehiclePayNo: 'VPAY-0004', timestamp: '12/29/2026 10:00:00' };
+  const older = { id: 'pay2', timestamp: '12/01/2026 10:00:00' };
+  const numbers = assignVehiclePayNumbers([older, saved]);
+  assert.equal(numbers.get(vehiclePayKey(saved)), 'VPAY-0004');
+  assert.equal(numbers.get(vehiclePayKey(older)), 'VPAY-0005');
+  assert.equal(mapPaymentToSheet(saved)['Vehicle Pay Number'], 'VPAY-0004');
+});
+
+test('VPAY backfill updates only blank acknowledged cells and stops after sheet acknowledgement', () => {
+  const rows = [{ id: 'pay1', repairNo: 'REP-0001', 'Vehicle Pay Number': '', 'Bill Amount': 8654, 'Payment Status': 'Payment Completed' }];
+  const payments = [{ id: 'pay1', repairNo: 'REP-0001', vehiclePayNo: 'VPAY-0001' }, { id: 'local-only', vehiclePayNo: 'VPAY-0002' }];
+  const updates = vehiclePayNumberUpdates(rows, payments);
+  assert.equal(updates.length, 1);
+  assert.deepEqual(updates[0], { action: 'update', sheetName: 'Payment', keyField: 'id', keyValue: 'pay1', data: { 'Vehicle Pay Number': 'VPAY-0001' } });
+  assert.equal(rows[0]['Payment Status'], 'Payment Completed');
+  assert.equal(vehiclePayNumberUpdates([{ ...rows[0], vehiclePayNo: 'VPAY-0001' }], payments).length, 1, 'an internal value must also reach the normal Vehicle Pay Number column');
+  assert.deepEqual(vehiclePayNumberUpdates([{ ...rows[0], 'Vehicle Pay Number': 'VPAY-0099' }], payments), []);
+});
+
+test('Apps Script allocates a missing VPAY on save without replacing existing saved numbers', () => {
+  const ctx = loadAppsScript();
+  const sheet = makePaymentSheet([{ id: 'pay1', 'Vehicle Pay Number': 'VPAY-0004' }]);
+  const data = ctx.normalizePaymentData({ id: 'pay2', repairNo: 'REP-0002', billAmount: 8654 });
+  ctx.upsertPaymentRow(sheet, 6, paymentHeaders, data, 'id', 'pay2');
+  assert.equal(sheet.rows()[1]['Vehicle Pay Number'], 'VPAY-0005');
+  ctx.upsertPaymentRow(sheet, 6, paymentHeaders, ctx.normalizePaymentData({ id: 'pay1', vehiclePayNo: 'VPAY-9999' }), 'id', 'pay1');
+  assert.equal(sheet.rows()[0]['Vehicle Pay Number'], 'VPAY-0004');
+});
 
 test('sheet dates (M/D/YYYY HH:mm:ss) are month-first even when the day is 12 or less', () => {
   const d = parseAnyDate('12/5/2026 00:00:00');
@@ -83,8 +252,12 @@ test('a repair payment is not duplicated when FMS and the Payment sheet use diff
 test('EMI payment keeps its id and status through the sheet', () => {
   const emi = { id: 'pay_EMI-0001-0001', paymentNo: 'EMI-0001-0001', sourceType: 'EMI', emiNo: 'EMI-0001', vehicleId: 'CAR-0011', billAmount: '10000', paymentStatus: 'Payment Pending' };
   const cars = [{ vehicleId: 'CAR-0011', firmName: 'RKL', carName: 'Car 2', hypothecationBank: 'SBI', emiNo: 'EMI-0001' }];
-  const row = mapPaymentToSheet(emi, cars);
-  assert.equal(row['Unique Number'], 'EMI-0001');
+  const row = mapPaymentToSheet(emi, cars, 'VPAY-0004');
+  assert.equal(row['Unique Number'], 'EMI-0001-0001');
+  assert.equal(row['Vehicle Pay Number'], 'VPAY-0004');
+  assert.equal(row['Vehicle Id'], 'CAR-0011');
+  assert.equal(row['Vehicle Name'], 'Car 2');
+  assert.equal(row['Bill Amount'], '10000');
   assert.equal(row['Firm Name'], 'RKL');
   assert.equal(row['To Payment'], 'SBI');
   assert.equal(row['Payment Status'], 'Payment Pending');
@@ -93,6 +266,72 @@ test('EMI payment keeps its id and status through the sheet', () => {
   assert.equal(back[0].id, emi.id);
   assert.equal(back[0].paymentStatus, 'Payment Pending');
   assert.equal(back[0].firmName, 'RKL');
+  assert.equal(back[0].emiNo, 'EMI-0001');
+  assert.equal(back[0].installmentNo, 1);
+});
+
+test('screen, Payment sheet and Google Form use the same installment reference', () => {
+  const payment = {
+    id: 'pay_EMI-0001-0002', paymentNo: 'EMI-0001-0002', sourceType: 'EMI', emiNo: 'EMI-0001',
+    uniqueNo: 'EMI-0001', vehicleId: 'CAR-0011', billAmount: '15000', garageName: 'SBI',
+  };
+  const details = resolvePaymentDetails(payment);
+  const row = mapPaymentToSheet(payment);
+  const form = new URL(buildGooglePaymentFormUrl(payment, { uniqueNo: details.uniqueNo, firmName: 'Purab' }));
+  assert.equal(details.uniqueNo, 'EMI-0001-0002');
+  assert.equal(row['Unique Number'], details.uniqueNo);
+  assert.equal(form.searchParams.get('entry.1200639812'), details.uniqueNo);
+  assert.equal(payment.id, 'pay_EMI-0001-0002');
+  assert.equal(payment.emiNo, 'EMI-0001');
+});
+
+test('normal Payment columns restore an EMI installment and merge without duplicating the saved payment', () => {
+  const saved = {
+    id: 'existing-payment-id', sourceType: 'EMI', paymentNo: 'EMI-0001-0001', emiNo: 'EMI-0001',
+    vehicleId: 'CAR-0011', installmentNo: 1, billAmount: '15000', basePaidEmis: 0, basePaidAmount: 0,
+    paymentStatus: 'Payment Pending',
+  };
+  const row = {
+    'Vehicle Pay Number': 'VPAY-0004', 'Unique Number': 'EMI-0001-0001',
+    'Vehicle Id': 'CAR-0011', 'Firm Name': 'Purab', 'To Payment': 'SBI',
+    'Vehicle Name': 'Test Car', 'Bill Amount': 15000, 'Payment Status': 'Payment Completed',
+    'Date Of payment': '2026-12-29',
+  };
+  const merged = mergeSheetPayments([saved], [row]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].id, saved.id);
+  assert.equal(merged[0].emiNo, 'EMI-0001');
+  assert.equal(merged[0].installmentNo, 1);
+  assert.equal(merged[0].basePaidAmount, 0);
+  assert.equal(merged[0].paymentStatus, 'Payment Completed');
+  assert.equal(merged[0].paymentDate, '2026-12-29');
+  assert.equal(merged[0].hypothecationBank, 'SBI');
+  assert.equal(merged[0].vehiclePayNo, 'VPAY-0004');
+  assert.equal(mapSheetRowToPayment(row).id, 'pay_EMI-0001-0001');
+});
+
+test('old loan-only Unique Number rows retain their installment identity and payment status', () => {
+  const row = {
+    id: 'pay_EMI-0001-0002', emiNo: 'EMI-0001', sourceType: 'EMI',
+    'Unique Number': 'EMI-0001', 'Payment Status': 'Payment Completed', 'Bill Amount': 15000,
+  };
+  const restored = mapSheetRowToPayment(row);
+  assert.equal(restored.paymentNo, 'EMI-0001-0002');
+  assert.equal(restored.installmentNo, 2);
+  assert.equal(mapPaymentToSheet(restored)['Unique Number'], 'EMI-0001-0002');
+  assert.equal(restored.id, row.id);
+  assert.equal(restored.paymentStatus, 'Payment Completed');
+});
+
+test('two normal EMI payment rows stay separate and repair columns stay unchanged', () => {
+  const rows = [1, 2].map(n => ({ 'Unique Number': `EMI-0001-000${n}`, 'Payment Status': 'Payment Pending', 'Vehicle Id': 'CAR-0011' }));
+  const merged = mergeSheetPayments([], rows);
+  assert.equal(merged.length, 2);
+  assert.deepEqual(merged.map(p => p.installmentNo), [1, 2]);
+  const repair = mapPaymentToSheet({ ...mapSheetRowToPayment(sheetRepairRow), timestamp: '12/29/2026 10:00:00' });
+  assert.equal(repair['Unique Number'], 'REP-0002');
+  assert.equal(repair['To Payment'], 'ZZTEST Garage 1');
+  assert.equal(repair.Timestamp, '12/29/2026 10:00:00');
 });
 
 // Live sheet rows: EMI rows without a Vehicle ID, written a few seconds after their car

@@ -5,12 +5,99 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { createEmiPayment, applyEmiPayments, buildGooglePaymentFormUrl, getPaymentHistory, isEmiPayment } from '../src/utils/emiWorkflow.js';
 import { calcEmiDetails, toInputDate } from '../src/utils/dateUtils.js';
+import { buildEmiSchedule, filterEmiSchedule, groupEmiPayments } from '../src/utils/emiSchedule.js';
 
 const car = {
   vehicleId: 'CAR-0008', emiNo: 'EMI-0001', carName: 'Test Car', hasEmi: true,
   hypothecationBank: 'Test Bank', loanAmount: 600000, emiAmount: 10000,
   totalEmis: 36, paidEmis: 1, paidEmiAmount: 10000, emiStartDate: '2026-12-02', lastEmiDate: '2029-12-02',
 };
+
+test('48 month schedule contains every installment without creating payment records', () => {
+  const loan = { ...car, totalEmis: 48, paidEmis: 0, paidEmiAmount: 0, emiStartDate: '2026-01-31' };
+  const payments = [];
+  const before = JSON.stringify(loan);
+  const schedule = buildEmiSchedule(loan, payments);
+  assert.equal(schedule.length, 48);
+  assert.equal(schedule.filter(row => !row.paid).length, 48);
+  assert.equal(schedule.filter(row => row.canProcess).length, 1);
+  assert.equal(schedule[0].installmentNo, 1);
+  assert.equal(schedule[1].dueDate, '2026-02-28');
+  assert.equal(schedule[2].dueDate, '2026-03-31');
+  assert.equal(schedule[47].dueDate, '2029-12-31');
+  assert.deepEqual(payments, []);
+  assert.equal(JSON.stringify(loan), before);
+});
+
+test('submitted EMI stays unpaid until confirmation, then moves to history once', () => {
+  const loan = { ...car, totalEmis: 48, paidEmis: 0, paidEmiAmount: 0 };
+  const submitted = createEmiPayment(loan, '2026-12-29');
+  const waiting = buildEmiSchedule({ ...loan, emiReadyForPayment: true }, [submitted]);
+  assert.equal(waiting[0].status, 'Sent to Payment');
+  assert.equal(waiting.filter(row => row.paid).length, 0);
+  assert.equal(waiting.filter(row => row.canProcess).length, 0);
+  assert.equal(filterEmiSchedule(waiting, 'pending').length, 47);
+  assert.equal(filterEmiSchedule(waiting, 'pending')[0].installmentNo, 2);
+  assert.equal(filterEmiSchedule(waiting, 'sent').length, 1);
+  assert.equal(filterEmiSchedule(waiting, 'paid').length, 0);
+  const paid = { ...submitted, paymentStatus: 'Payment Completed', paymentDate: '2026-12-29' };
+  const updated = applyEmiPayments([loan], [paid])[0];
+  const schedule = buildEmiSchedule(updated, [submitted, paid]);
+  assert.equal(schedule.filter(row => row.paid).length, 1);
+  assert.equal(schedule.filter(row => !row.paid).length, 47);
+  assert.equal(schedule[0].payment.paymentDate, '2026-12-29');
+  assert.equal(schedule[1].canProcess, true);
+  assert.equal(schedule[1].dueDate, '2027-01-02');
+  assert.equal(filterEmiSchedule(schedule, 'pending').length, 47);
+  assert.equal(filterEmiSchedule(schedule, 'pending')[0].installmentNo, 2);
+  assert.equal(filterEmiSchedule(schedule, 'pending')[0].canProcess, true);
+  assert.equal(filterEmiSchedule(schedule, 'sent').length, 1, 'submitted payments remain visible after confirmation');
+  assert.equal(filterEmiSchedule(schedule, 'paid').length, 1);
+});
+
+test('second payment joins the same vehicle group and leaves 46 pending installments', () => {
+  const loan = { ...car, totalEmis: 48, paidEmis: 0, paidEmiAmount: 0 };
+  const first = { ...createEmiPayment(loan, '2026-12-29'), paymentStatus: 'Payment Completed' };
+  const afterFirst = applyEmiPayments([loan], [first])[0];
+  const second = { ...createEmiPayment(afterFirst, '2027-01-02'), paymentStatus: 'Payment Completed' };
+  const updated = applyEmiPayments([afterFirst], [first, second])[0];
+  const groups = groupEmiPayments([first, second], [updated]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].payments.length, 2);
+  assert.equal(buildEmiSchedule(updated, [first, second]).filter(row => row.paid).length, 2);
+  assert.equal(buildEmiSchedule(updated, [first, second]).filter(row => !row.paid).length, 46);
+  const submitted = createEmiPayment(updated, '2027-02-02');
+  const mixed = buildEmiSchedule({ ...updated, emiReadyForPayment: true }, [first, second, submitted]);
+  assert.deepEqual(filterEmiSchedule(mixed, 'sent').map(row => row.installmentNo), [1, 2, 3]);
+  assert.deepEqual(filterEmiSchedule(mixed, 'sent').map(row => row.status), ['Paid', 'Paid', 'Sent to Payment']);
+  assert.equal(filterEmiSchedule(mixed, 'paid').length, 2);
+  assert.equal(filterEmiSchedule(mixed, 'pending').length, 45);
+  assert.equal(groupEmiPayments([first, second, submitted], [updated]).length, 1);
+});
+
+test('imported paid counts remain visible without inventing payment references or dates', () => {
+  const schedule = buildEmiSchedule({ ...car, totalEmis: 48, paidEmis: 12, paidEmiAmount: 120000 });
+  const paid = schedule.filter(row => row.paid);
+  assert.equal(paid.length, 12);
+  assert.equal(schedule.filter(row => !row.paid).length, 36);
+  assert.ok(paid.every(row => row.payment === undefined));
+});
+
+test('schedule separates loans on the same vehicle and preserves archived payment groups', () => {
+  const first = { ...createEmiPayment(car, '2026-12-29'), paymentStatus: 'Payment Completed' };
+  const other = { ...first, emiNo: 'EMI-OTHER', id: 'other' };
+  const groups = groupEmiPayments([first, other], [car]);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].car, car);
+  assert.equal(groups[1].car.emiNo, 'EMI-OTHER');
+  assert.equal(buildEmiSchedule(car, [other])[1].payment, undefined);
+  assert.equal(buildEmiSchedule(groups[1].car, [other]).filter(row => row.paid).length, 1);
+});
+
+test('missing EMI start date does not fabricate installment due dates', () => {
+  const schedule = buildEmiSchedule({ ...car, emiStartDate: '' });
+  assert.ok(schedule.every(row => row.dueDate === ''));
+});
 
 test('completion creates an unpaid installment with a stable unique reference', () => {
   const entry = createEmiPayment(car, '2026-11-28');
@@ -115,7 +202,10 @@ test('complete → persist → refresh → confirm → next installment without 
       context, identifier: file, initializeImportMeta: meta => { meta.env = {}; },
     });
     cache.set(file, module);
-    await module.link(async (specifier, parent) => {
+    return module;
+  }
+  const module = await load('src/store/dataStore.js');
+  await module.link(async (specifier, parent) => {
       if (specifier.startsWith('.')) {
         const target = path.resolve(path.dirname(parent.identifier), specifier);
         return load(path.extname(target) ? target : `${target}.js`);
@@ -124,10 +214,7 @@ test('complete → persist → refresh → confirm → next installment without 
       return new vm.SyntheticModule(Object.keys(actual), function () {
         for (const name of Object.keys(actual)) this.setExport(name, actual[name]);
       }, { context });
-    });
-    return module;
-  }
-  const module = await load('src/store/dataStore.js');
+  });
   await module.evaluate();
   const store = module.namespace;
   const entry = await store.completeEmiForPayment(car.vehicleId);
@@ -136,12 +223,18 @@ test('complete → persist → refresh → confirm → next installment without 
   assert.equal((await store.getCars())[0].paidEmis, 1);
   assert.equal(getPaymentHistory(await store.getPayments()).filter(isEmiPayment).length, 0, 'queued EMI is not payment history');
   assert.equal(posts.filter(p => p.sheetName === 'Payment').length, 1);
+  const paymentRow = posts.find(p => p.sheetName === 'Payment').data;
+  assert.equal(paymentRow['Unique Number'], entry.paymentNo);
+  assert.match(paymentRow['Vehicle Pay Number'], /^VPAY-\d+$/);
+  assert.equal(paymentRow['Vehicle Id'], car.vehicleId);
+  assert.equal(paymentRow['To Payment'], car.hypothecationBank);
+  assert.equal(paymentRow['Bill Amount'], entry.billAmount);
   const submissions = posts.filter(p => p.action === 'emi_installment_submitted');
   assert.equal(submissions.length, 2, 'repeat submission retries the same sheet row without duplicating Payment');
   assert.equal(submissions[0].keyValue, entry.paymentNo);
   assert.equal(submissions[0].data.Actual, entry.readyAt);
   assert.equal(submissions[0].data['Emi Paid'], undefined, 'submission is not a bank payment');
-  remote = { FMS: [], Payment: [{ ...entry }] };
+  remote = { FMS: [], Payment: [{ ...paymentRow }] };
   await store.syncAllFromSheets();
   assert.equal((await store.getPayments()).length, 1, 'FMS cannot discard EMI entries');
   remote['EMI On Vehicle'] = [{ ...store.mapEmiToSheet(car), 'EMI No': entry.paymentNo, Actual: '' }];

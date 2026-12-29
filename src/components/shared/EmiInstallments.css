@@ -1,0 +1,14 @@
+.emi-installments { padding: 16px; background: #f8fcfa; white-space: normal; }
+.emi-schedule-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; margin-bottom: 12px; color: #334155; }
+.emi-schedule-heading span, .emi-schedule-note { font-size: 12px; color: #64748b; }
+.emi-schedule-scroll { max-height: 380px; overflow: auto; border: 1px solid #e2e8f0; border-radius: 10px; background: white; }
+.emi-schedule-table { min-width: 650px; }
+.emi-schedule-table thead { position: sticky; top: 0; z-index: 1; background: #f1f5f9; }
+.emi-payment-details { min-width: 180px; max-width: 420px; white-space: normal; }
+.emi-payment-details summary { cursor: pointer; color: #047857; font-weight: 700; padding: 5px 0; }
+.emi-payment-details dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 12px 0; font-size: 12px; }
+.emi-payment-details dt { color: #64748b; }
+.emi-payment-details dd { margin: 0; overflow-wrap: anywhere; }
+.emi-schedule-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.emi-expand-button { display: inline-flex; align-items: center; gap: 6px; color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 7px; padding: 6px 8px; cursor: pointer; font: inherit; font-weight: 700; white-space: nowrap; }
+.emi-expand-button:focus-visible { outline: 2px solid #059669; outline-offset: 2px; }

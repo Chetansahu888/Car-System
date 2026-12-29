@@ -1,6 +1,7 @@
 /**
  * =========================================================================
  * UNIVERSAL GOOGLE APPS SCRIPT CONNECTOR
+ * Payment: normal sheet columns + unique installment references; retries update the same row.
  * FMS Sheet:
  * - Car Repair Form: Writes Columns A:I (1 to 9)
  * - Vendor Offer Form: Writes Col K (Actual 1), Col M (Photo), Col N (Ins),
@@ -58,6 +59,31 @@ function findHeaderRowInfo(sheet) {
     return { headerRowIndex: 6, headers: r6 };
   }
 
+  // "Fastag" sheet: detect existing header row, or default to Row 6 for a blank tab
+  if (isFastagSheetName(sName)) {
+    const maxFastagScan = Math.min(sheet.getLastRow(), 15);
+    const fastagKeys = ['vehicleid', 'tagid', 'issuingbank', 'expirydate', 'wallet', 'fastagstatus', 'planned', 'actual'];
+    let bestRow = 6;
+    let bestScore = 0;
+    if (maxFastagScan > 0) {
+      const scanCols = Math.max(sheet.getLastColumn(), FASTAG_COLUMN_ORDER.length);
+      const rows = sheet.getRange(1, 1, maxFastagScan, scanCols).getValues();
+      for (let r = 0; r < rows.length; r++) {
+        const score = rows[r].reduce((cnt, cell) => {
+          const normCell = normalizeKey(cell);
+          return cnt + (normCell && fastagKeys.some(k => normCell.includes(k)) ? 1 : 0);
+        }, 0);
+        if (score > bestScore) {
+          bestScore = score;
+          bestRow = r + 1;
+        }
+      }
+    }
+    const lastCol = Math.max(sheet.getLastColumn(), FASTAG_COLUMN_ORDER.length);
+    const rHeaders = sheet.getLastRow() >= bestRow ? sheet.getRange(bestRow, 1, 1, lastCol).getValues()[0] : [];
+    return { headerRowIndex: bestRow, headers: rHeaders };
+  }
+
   // "Insurance Renewal" sheet detection
   if (sName.includes('renewal')) {
     const lastCol = Math.max(sheet.getLastColumn(), 55);
@@ -107,6 +133,10 @@ function doGet(e) {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const action = e?.parameter?.action || 'get_all';
     const sheetName = e?.parameter?.sheet;
+
+    if (action === 'repair_challan_numbers') {
+      return createJsonResponse({ status: 'success', data: repairChallanNumberSeries(ss) });
+    }
 
     if (action === 'ping') {
       const sheetsList = ss.getSheets().map(s => s.getName());
@@ -166,6 +196,13 @@ function doPost(e) {
       } else if (sheetName.toLowerCase().includes('accident')) {
         const found = ss.getSheets().find(s => s.getName().trim().toLowerCase().includes('accident'));
         if (found) sheet = found;
+      } else if (isChallanSheetName(sheetName)) {
+        const found = ss.getSheets().find(s => isChallanSheetName(s.getName()));
+        if (found) sheet = found;
+      } else if (isFastagSheetName(sheetName)) {
+        const found = ss.getSheets().find(s => s.getName().trim().toLowerCase() === 'fastag')
+          || ss.getSheets().find(s => isFastagSheetName(s.getName()));
+        if (found) sheet = found;
       } else if (sheetName.toLowerCase().includes('insurance')) {
         const found = ss.getSheets().find(s => {
           const n = s.getName().trim().toLowerCase();
@@ -220,6 +257,10 @@ function doPost(e) {
             'Copy Of Insurance'
           ];
           sheet.appendRow(defaultInsuranceHeaders);
+        } else if (isChallanSheetName(sheetName)) {
+          sheet.getRange(6, 1, 1, CHALLAN_COLUMN_ORDER.length).setValues([CHALLAN_COLUMN_ORDER]);
+        } else if (isFastagSheetName(sheetName)) {
+          ensureFastagColumns(sheet);
         } else if (data && typeof data === 'object' && !Array.isArray(data)) {
           sheet.appendRow(Object.keys(data));
         }
@@ -265,11 +306,18 @@ function doPost(e) {
       });
     }
 
-    if (sheet.getName().trim().toLowerCase() === 'payment' && (action === 'add' || action === 'update')) {
-      ensurePaymentColumns(sheet, data);
+    const isPaymentWrite = sheet.getName().trim().toLowerCase() === 'payment' && (action === 'add' || action === 'update');
+    const isChallanWrite = isChallanSheetName(sheet.getName()) && ['add', 'update', 'insert', 'challan_submit'].includes(action);
+    const isFastagSheet = isFastagSheetName(sheet.getName());
+    const isFastagWrite = isFastagSheet && ['add', 'update', 'insert', 'renew_fastag', undefined, null, ''].includes(action);
+    const writeData = isPaymentWrite ? normalizePaymentData(data) : isChallanWrite ? normalizeChallanData(data) : isFastagWrite ? normalizeFastagData(data) : data;
+    if (isPaymentWrite) {
+      ensurePaymentColumns(sheet, writeData);
     }
+    if (isChallanWrite) ensureChallanColumns(sheet);
+    if (isFastagWrite) ensureFastagColumns(sheet);
     const { headerRowIndex, headers } = findHeaderRowInfo(sheet);
-    const processedData = convertAllBase64ToDriveUrls(data) || {};
+    const processedData = convertAllBase64ToDriveUrls(writeData) || {};
 
     if (processedData && typeof processedData === 'object' && !Array.isArray(processedData) && Object.keys(processedData).length > 0) {
       if (!processedData['Timestamp'] && !processedData['timestamp']) {
@@ -283,6 +331,28 @@ function doPost(e) {
     const isEmi = sName.includes('emi');
     const isInsuranceRenewal = sName.includes('renewal');
     const isInsurance = sName.includes('insurance') && !isInsuranceRenewal;
+
+    if (isPaymentWrite) {
+      return createJsonResponse(upsertPaymentRow(sheet, headerRowIndex, headers, processedData, keyField, keyValue));
+    }
+    if (isChallanWrite) {
+      if (action === 'challan_submit') {
+        processedData['Challan Status'] = 'Completed';
+        if (normalizePaymentStatus(processedData['Payment Status']) !== 'Payment Completed') processedData['Payment Status'] = 'Done';
+      }
+      return createJsonResponse(upsertChallanRow(sheet, headerRowIndex, headers, processedData, keyField, keyValue, action === 'challan_submit'));
+    }
+
+    // ─── SPECIAL 0.7: "Fastag" = Expiry Date -> Planned, Renew -> Actual ───
+    if (isFastagSheet && action === 'renew_fastag') {
+      return createJsonResponse(renewFastagRow(sheet, headerRowIndex, headers, processedData, keyField, keyValue));
+    }
+    if (isFastagWrite) {
+      return createJsonResponse(upsertFastagRow(sheet, headerRowIndex, headers, processedData, keyField, keyValue));
+    }
+    if (isFastagSheet && action === 'delete') {
+      return createJsonResponse(deleteFastagRows(sheet, headerRowIndex, headers, keyField, keyValue));
+    }
 
     // ─── SPECIAL 0.8: "EMI On Vehicle" = ONE ROW PER INSTALLMENT ───
     // EMI No per row is unique: <loan>-<installment> (EMI-0001-0001 ... EMI-0001-0048).
@@ -887,7 +957,7 @@ function doPost(e) {
       if (headerColIndex !== -1) {
         for (let r = headerRowIndex; r < allRows.length; r++) {
           if (String(allRows[r][headerColIndex]).trim().toLowerCase() === String(keyValue).trim().toLowerCase()) {
-            if (isFMS || isAccidentClaims) {
+            if (isFMS || isAccidentClaims || isChallanSheetName(sheet.getName())) {
               // Clear the data but keep the row's Planned / Delay formulas, so a new entry that
               // reuses this empty row still gets its Planned dates.
               clearRowKeepingFormulas(sheet, r + 1, headers);
@@ -995,6 +1065,698 @@ function convertAllBase64ToDriveUrls(dataObj) {
     }
   }
   return result;
+}
+
+// Accept both older clients and normal Payment headers without changing saved IDs.
+function isChallanSheetName(name) {
+  return ['challan', 'challans', 'challandetails'].includes(normalizeKey(name));
+}
+
+function challanAliasProperties() {
+  return PropertiesService.getDocumentProperties() || PropertiesService.getScriptProperties();
+}
+
+function getChallanNumberAliases() {
+  if (typeof PropertiesService === 'undefined') return {};
+  try { return JSON.parse(challanAliasProperties().getProperty('challan_number_aliases_v1') || '{}'); }
+  catch (_) { return {}; }
+}
+
+// Renumber old clock-generated references in place. The durable alias ledger lets
+// retries finish safely and keeps payments submitted with an older reference linked.
+function repairChallanNumberSeries(ss) {
+  ss = ss || SpreadsheetApp.getActiveSpreadsheet();
+  const lock = LockService.getDocumentLock() || LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const properties = challanAliasProperties();
+    const aliases = JSON.parse(properties.getProperty('challan_number_aliases_v1') || '{}');
+    if (!aliases || typeof aliases !== 'object' || Array.isArray(aliases)) throw new Error('Challan number alias ledger is invalid.');
+    const used = new Set(Object.values(aliases));
+    const legacy = new Map();
+    const sheets = ss.getSheets().filter(sheet => isChallanSheetName(sheet.getName()) || ['payment', 'payments'].includes(normalizeKey(sheet.getName())));
+    const snapshots = sheets.map(sheet => ({ sheet, ...findHeaderRowInfo(sheet), rows: sheet.getDataRange().getValues() }));
+    for (const item of snapshots) {
+      const numberColumn = item.headers.findIndex(header => ['challanno', 'challannumber'].includes(normalizeKey(header)));
+      const vehicleColumn = item.headers.findIndex(header => normalizeKey(header) === 'vehicleid');
+      const timeColumn = item.headers.findIndex(header => ['timestamp', 'timestamps'].includes(normalizeKey(header)));
+      for (let r = item.headerRowIndex; r < item.rows.length; r++) {
+        for (let c = 0; c < item.headers.length; c++) {
+          if (!['challanno', 'challannumber', 'paymentno', 'uniquenumber'].includes(normalizeKey(item.headers[c]))) continue;
+          const value = String(item.rows[r][c] || '').trim().toUpperCase();
+          if (/^CH-\d+$/.test(value) && !/^CH-\d{6}$/.test(value)) used.add(value);
+        }
+        if (!isChallanSheetName(item.sheet.getName()) || numberColumn < 0) continue;
+        const oldNo = String(item.rows[r][numberColumn] || '').trim().toUpperCase();
+        if (!/^CH-\d{6}$/.test(oldNo)) continue;
+        const formula = item.sheet.getRange(r + 1, numberColumn + 1).getFormulas()[0][0];
+        if (formula) throw new Error('A Challan No formula requires review; no automatic renumbering was applied.');
+        const vehicle = String(item.rows[r][vehicleColumn] || '').trim();
+        const timestamp = timeColumn >= 0 ? new Date(item.rows[r][timeColumn]).getTime() : NaN;
+        if (legacy.has(oldNo) && legacy.get(oldNo).vehicle !== vehicle) throw new Error('One old Challan No belongs to multiple vehicles; automatic renumbering stopped.');
+        if (!legacy.has(oldNo)) legacy.set(oldNo, { oldNo, vehicle, timestamp: Number.isFinite(timestamp) ? timestamp : Number.MAX_SAFE_INTEGER });
+      }
+    }
+    let next = 1;
+    for (const record of [...legacy.values()].sort((a, b) => a.timestamp - b.timestamp || a.oldNo.localeCompare(b.oldNo))) {
+      if (aliases[record.oldNo]) continue;
+      while (used.has('CH-' + String(next).padStart(4, '0'))) next++;
+      const number = 'CH-' + String(next++).padStart(4, '0');
+      aliases[record.oldNo] = number;
+      used.add(number);
+    }
+    // Save the plan before changing cells so an interrupted execution resumes the same assignment.
+    properties.setProperty('challan_number_aliases_v1', JSON.stringify(aliases));
+    let renamed = 0;
+    for (const item of snapshots) {
+      const isChallan = isChallanSheetName(item.sheet.getName());
+      const fields = isChallan ? ['challanno', 'challannumber'] : ['challanno', 'challannumber', 'paymentno', 'uniquenumber', 'uniqueno', 'sourceno'];
+      for (let r = item.headerRowIndex; r < item.rows.length; r++) {
+        for (let c = 0; c < item.headers.length; c++) {
+          if (!fields.includes(normalizeKey(item.headers[c]))) continue;
+          const replacement = aliases[String(item.rows[r][c] || '').trim().toUpperCase()];
+          if (!replacement) continue;
+          const cell = item.sheet.getRange(r + 1, c + 1);
+          if (cell.getFormulas()[0][0]) continue;
+          cell.setValue(replacement);
+          renamed++;
+        }
+      }
+    }
+    return { renamed, aliases };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// User's A:Y layout. Existing headers and their positions are never rewritten.
+const CHALLAN_COLUMN_ORDER = [
+  'Timestamps', 'Challan No', 'Vehicle ID', 'Car Name', 'Firm Name', 'Reg. No.', 'Fuel', 'Date of Challan',
+  'Owner', 'Reason of Challan', 'Who is Driver', 'Driver Mobile', 'Location / Authority', 'Challan Status',
+  'Remarks', 'Planned', 'Actual', 'Delay', 'Challan Copy', 'Amount', 'Payment Status', 'Payment Copy',
+  'Challan Amount', 'Payment Date', 'Transaction ID',
+];
+
+// Aliases keep older sheets readable. Challan ID is optional legacy metadata.
+const CHALLAN_FIELDS = [
+  ['Timestamps', 'Timestamp', 'timestamp', 'createdAt'], ['Challan ID', 'id'],
+  ['Vehicle ID', 'vehicleId'], ['Car Name', 'carName'], ['Firm Name', 'firmName'],
+  ['Reg. No.', 'Reg No', 'registrationNo'], ['Fuel', 'fuelType'], ['Owner', 'owner'],
+  ['Challan Status', 'challanStatus'], ['Planned', 'plannedDate'], ['Actual', 'actualDate'], ['Delay', 'delay'],
+  ['Challan Copy', 'Challan Document', 'documentUrl'], ['Amount', 'Challan Amount', 'challanAmount'],
+  ['Payment Status', 'paymentStatus'], ['Payment Copy', 'Payment Copy / Receipt', 'Payment Receipt', 'paymentReceipt'],
+  ['Challan No', 'Challan Number', 'challanNo'], ['Date of Challan', 'dateOfChallan'],
+  ['Reason of Challan', 'reasonOfChallan'], ['Who is Driver', 'Driver Name', 'driverName'],
+  ['Driver Mobile', 'driverMobile'], ['Location / Authority', 'location'],
+  ['Payment Date', 'paymentDate'], ['Transaction ID', 'transactionId'], ['Remarks', 'remarks'],
+];
+
+function challanFieldValue(data, header) {
+  const group = CHALLAN_FIELDS.find(fields => fields.some(field => normalizeKey(field) === normalizeKey(header)));
+  for (const name of [header, ...(group || [])]) {
+    const key = Object.keys(data || {}).find(key => normalizeKey(key) === normalizeKey(name)
+      && data[key] !== undefined && data[key] !== null && data[key] !== '');
+    if (key !== undefined) return data[key];
+  }
+  return undefined;
+}
+
+function normalizeChallanData(data) {
+  const normalized = {};
+  CHALLAN_FIELDS.forEach(fields => {
+    const value = challanFieldValue(data || {}, fields[0]);
+    if (value !== undefined) normalized[fields[0]] = value;
+  });
+  const aliases = getChallanNumberAliases();
+  const oldNumber = String(normalized['Challan No'] || '').trim().toUpperCase();
+  if (aliases[oldNumber]) normalized['Challan No'] = aliases[oldNumber];
+  if (data && (data.Actual === '' || data.actualDate === '')) normalized.Actual = '';
+  if (normalized['Payment Status']) {
+    const status = normalizePaymentStatus(normalized['Payment Status']);
+    normalized['Payment Status'] = status === 'Payment Completed' ? 'Paid' : status === 'Payment Pending' ? 'Pending' : status;
+  }
+  const stage = String(normalized['Challan Status'] || '').toLowerCase().replace(/[^a-z]/g, '');
+  if (['completed', 'complete', 'submitted', 'senttopayment'].includes(stage) || String(normalized['Payment Status'] || '').trim().toLowerCase() === 'done') {
+    normalized['Challan Status'] = 'Completed';
+    if (normalized['Payment Status'] !== 'Paid') normalized['Payment Status'] = 'Done';
+  }
+  return normalized;
+}
+
+function ensureChallanColumns(sheet) {
+  const info = findHeaderRowInfo(sheet);
+  const headers = info.headers.slice();
+  let column = sheet.getLastColumn();
+  CHALLAN_FIELDS.forEach(fields => {
+    if (fields[0] === 'Challan ID') return;
+    if (headers.some(header => fields.some(field => normalizeKey(header) === normalizeKey(field)))) return;
+    column++;
+    if (column > sheet.getMaxColumns()) sheet.insertColumnsAfter(sheet.getMaxColumns(), column - sheet.getMaxColumns());
+    sheet.getRange(info.headerRowIndex, column).setValue(fields[0]);
+    headers.push(fields[0]);
+  });
+}
+
+function upsertChallanRow(sheet, headerRowIndex, headers, data, keyField, keyValue, submitToPayment = false) {
+  const id = challanFieldValue(data, 'Challan ID');
+  const challanNo = challanFieldValue(data, 'Challan No');
+  if (!id && !challanNo) return { status: 'error', message: 'Challan No is required; no rows were changed.' };
+  const rows = sheet.getDataRange().getValues();
+  let matching = [];
+  const identifiers = [['Challan ID', id], ['Challan No', challanNo]];
+  if (keyField && keyValue && ['challanid', 'id', 'challanno', 'challannumber'].includes(normalizeKey(keyField))) identifiers.unshift([keyField, keyValue]);
+  for (const [field, value] of identifiers) {
+    if (!value) continue;
+    const group = CHALLAN_FIELDS.find(fields => fields.some(name => normalizeKey(name) === normalizeKey(field)));
+    const column = headers.findIndex(header => (group || [field]).some(name => normalizeKey(name) === normalizeKey(header)));
+    if (column < 0) continue;
+    matching = [];
+    for (let r = headerRowIndex; r < rows.length; r++) {
+      if (String(rows[r][column] || '').trim() === String(value).trim()) matching.push(r + 1);
+    }
+    if (matching.length) break;
+  }
+  if (matching.length > 1) return { status: 'error', message: 'Duplicate Challan references found; no rows were changed.' };
+  let target = matching[0];
+  if (!target) {
+    for (let r = headerRowIndex; r < rows.length; r++) {
+      if (rows[r].every((value, i) => !value || /planned|delay/.test(normalizeKey(headers[i] || '')))) { target = r + 1; break; }
+    }
+  }
+  if (!target) target = Math.max(headerRowIndex + 1, sheet.getLastRow() + 1);
+  if (target > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), target - sheet.getMaxRows());
+  const existing = rows[target - 1] || [];
+  const formulas = sheet.getRange(target, 1, 1, headers.length).getFormulas()[0];
+  const statusColumn = headers.findIndex(header => normalizeKey(header) === 'paymentstatus');
+  const alreadyPaid = statusColumn >= 0 && normalizePaymentStatus(existing[statusColumn]) === 'Payment Completed';
+  const challanStage = String(challanFieldValue(data, 'Challan Status') || '').toLowerCase().replace(/[^a-z]/g, '');
+  const stageColumn = headers.findIndex(header => normalizeKey(header) === 'challanstatus');
+  const oldStage = stageColumn >= 0 ? String(existing[stageColumn] || '').toLowerCase().replace(/[^a-z]/g, '') : '';
+  const completedStages = ['completed', 'complete', 'submitted', 'senttopayment'];
+  const wasSubmitted = alreadyPaid || completedStages.includes(oldStage) || (statusColumn >= 0 && String(existing[statusColumn] || '').trim().toLowerCase() === 'done');
+  const isSubmitted = wasSubmitted || completedStages.includes(challanStage) || String(challanFieldValue(data, 'Payment Status') || '').trim().toLowerCase() === 'done';
+  headers.forEach((header, i) => {
+    const name = normalizeKey(header);
+    if (!header || /planned|delay/.test(name)) return;
+    if (formulas[i] && !(submitToPayment && name === 'actual')) return;
+    if (name === 'actual') {
+      if (!isSubmitted) {
+        if (data.Actual === '' && existing[i]) sheet.getRange(target, i + 1).clearContent();
+        return;
+      }
+      if (wasSubmitted && existing[i] && !formulas[i]) return;
+      const actualCell = sheet.getRange(target, i + 1);
+      actualCell.setNumberFormat('M/d/yyyy HH:mm:ss');
+      actualCell.setValue(challanFieldValue(data, header) || formatCustomTimestamp());
+      return;
+    }
+    if (matching.length && ['timestamps', 'timestamp', 'challanid', 'id'].includes(name) && existing[i]) return;
+    if (wasSubmitted && name === 'challanstatus' && !completedStages.includes(String(challanFieldValue(data, header) || '').toLowerCase().replace(/[^a-z]/g, ''))) return;
+    if (wasSubmitted && name === 'paymentstatus' && normalizePaymentStatus(challanFieldValue(data, header)) === 'Payment Pending') return;
+    if (alreadyPaid && name === 'paymentstatus' && normalizePaymentStatus(challanFieldValue(data, header)) !== 'Payment Completed') return;
+    const value = challanFieldValue(data, header);
+    if (value !== undefined && value !== null && value !== '') sheet.getRange(target, i + 1).setValue(formatValueForSheet(value));
+  });
+  return { status: 'success', action: matching.length ? 'updated' : 'added', row: target, challanId: id, challanNo };
+}
+
+// ─── FASTAG SHEET HELPERS (Planned = Expiry Date, Actual = Renewal Timestamp) ──
+function isFastagSheetName(name) {
+  const n = normalizeKey(name);
+  return n === 'fastag' || n === 'fastags' || n === 'fastagdetails';
+}
+
+const FASTAG_COLUMN_ORDER = [
+  'Timestamp',
+  'Vehicle ID',
+  'Car Name',
+  'Firm Name',
+  'Reg. No.',
+  'Fuel',
+  'Owner',
+  'Fastag Tag ID / RFID EPC No.',
+  'Issuing Bank / Provider',
+  'Linked Mobile Number',
+  'Vehicle Class',
+  'Wallet / Customer Account ID',
+  'Current Balance',
+  'Low Balance Warning Threshold',
+  'Fastag Status',
+  'Activation Date',
+  'Expiry Date',
+  'Barcode Document',
+  'Remarks',
+  'Planned',
+  'Actual',
+  'Delay',
+];
+
+const FASTAG_FIELDS = [
+  ['Timestamp', 'Timestamps', 'timestamp', 'createdAt'],
+  ['Vehicle ID', 'vehicleId'],
+  ['Car Name', 'carName'],
+  ['Firm Name', 'firmName'],
+  ['Reg. No.', 'Reg. No', 'Reg No', 'registrationNo'],
+  ['Fuel', 'fuelType'],
+  ['Owner', 'owner'],
+  ['Fastag Tag ID / RFID EPC No.', 'Fastag Tag ID', 'Tag ID', 'tagId'],
+  ['Issuing Bank / Provider', 'Issuing Bank', 'bankName'],
+  ['Linked Mobile Number', 'Linked Mobile', 'linkedMobile'],
+  ['Vehicle Class', 'vehicleClass'],
+  ['Wallet / Customer Account ID', 'Wallet ID', 'walletId'],
+  ['Current Balance', 'Balance', 'balance'],
+  ['Low Balance Warning Threshold', 'Low Balance Limit', 'lowBalanceLimit'],
+  ['Fastag Status', 'fastagStatus', 'status'],
+  ['Activation Date', 'Activation / Registration Date', 'activationDate'],
+  ['Expiry Date', 'Tag Expiry Date', 'expiryDate'],
+  ['Barcode Document', 'Fastag Document', 'documentUrl'],
+  ['Remarks', 'remarks'],
+  ['Planned', 'Planned Date', 'plannedDate'],
+  ['Actual', 'Actual Date', 'actualDate'],
+  ['Delay', 'delay'],
+];
+
+function fastagFieldValue(data, header) {
+  const group = FASTAG_FIELDS.find(fields => fields.some(field => normalizeKey(field) === normalizeKey(header)));
+  for (const name of [header, ...(group || [])]) {
+    const key = Object.keys(data || {}).find(k => normalizeKey(k) === normalizeKey(name)
+      && data[k] !== undefined && data[k] !== null && data[k] !== '');
+    if (key !== undefined) return data[key];
+  }
+  return undefined;
+}
+
+function normalizeFastagData(data) {
+  const raw = data || {};
+  const normalized = {};
+  FASTAG_FIELDS.forEach(fields => {
+    const value = fastagFieldValue(raw, fields[0]);
+    if (value !== undefined) normalized[fields[0]] = value;
+  });
+  // Preserve renewal-only helper fields so renewFastagRow can append the next cycle.
+  const newExpiry = raw['New Expiry Date'] !== undefined ? raw['New Expiry Date'] : raw.newExpiryDate;
+  if (newExpiry !== undefined) normalized['New Expiry Date'] = newExpiry;
+  const newTimestamp = raw['New Timestamp'] !== undefined ? raw['New Timestamp'] : raw.newTimestamp;
+  if (newTimestamp !== undefined) normalized['New Timestamp'] = newTimestamp;
+  return normalized;
+}
+
+function columnIndexToLetter(colIndex1Based) {
+  let col = colIndex1Based;
+  let letter = '';
+  while (col > 0) {
+    const rem = (col - 1) % 26;
+    letter = String.fromCharCode(65 + rem) + letter;
+    col = Math.floor((col - 1) / 26);
+  }
+  return letter;
+}
+
+function ensureFastagColumns(sheet) {
+  const info = findHeaderRowInfo(sheet);
+  const existingNonEmpty = (info.headers || []).some(h => String(h || '').trim() !== '');
+  if (!existingNonEmpty && sheet.getLastRow() === 0) {
+    if (FASTAG_COLUMN_ORDER.length > sheet.getMaxColumns()) {
+      sheet.insertColumnsAfter(sheet.getMaxColumns(), FASTAG_COLUMN_ORDER.length - sheet.getMaxColumns());
+    }
+    const headerRange = sheet.getRange(6, 1, 1, FASTAG_COLUMN_ORDER.length);
+    headerRange.setValues([FASTAG_COLUMN_ORDER]);
+    if (typeof headerRange.setFontWeight === 'function') headerRange.setFontWeight('bold');
+    if (typeof headerRange.setBackground === 'function') headerRange.setBackground('#ecfdf5');
+    if (typeof headerRange.setFontColor === 'function') headerRange.setFontColor('#065f46');
+    return;
+  }
+
+  const headers = (info.headers || []).slice();
+  let column = Math.max(sheet.getLastColumn(), headers.filter(h => String(h || '').trim() !== '').length);
+  FASTAG_FIELDS.forEach(fields => {
+    if (headers.some(header => fields.some(field => normalizeKey(header) === normalizeKey(field)))) return;
+    column++;
+    if (column > sheet.getMaxColumns()) sheet.insertColumnsAfter(sheet.getMaxColumns(), column - sheet.getMaxColumns());
+    sheet.getRange(info.headerRowIndex, column).setValue(fields[0]);
+    headers.push(fields[0]);
+  });
+}
+
+function parseFastagDateTime(value) {
+  if (value instanceof Date) return isNaN(value.getTime()) ? null : value;
+  const s = String(value || '').trim();
+  if (!s) return null;
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+  if (m) return new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+  if (m) return new Date(+m[3], +m[1] - 1, +m[2], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
+  m = s.match(/^(\d{1,2})-(\d{1,2})-(\d{4})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+  if (m) return new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
+  return toDateObj(value);
+}
+
+function writeFastagDateCell(sheet, rowIndex, colIndex, value, numberFormat) {
+  const cell = sheet.getRange(rowIndex, colIndex);
+  if (value === '' || value === null || value === undefined) return;
+  const dt = parseFastagDateTime(value);
+  if (dt) {
+    if (typeof cell.setNumberFormat === 'function') cell.setNumberFormat(numberFormat);
+    cell.setValue(dt);
+  } else {
+    cell.setValue(formatValueForSheet(value));
+  }
+}
+
+function setFastagDelayFormula(sheet, rowIndex, headers) {
+  const plannedIdx = headers.findIndex(h => normalizeKey(h) === 'planned');
+  const actualIdx = headers.findIndex(h => normalizeKey(h) === 'actual');
+  const delayIdx = headers.findIndex(h => normalizeKey(h) === 'delay');
+  if (plannedIdx < 0 || actualIdx < 0 || delayIdx < 0) return;
+  const delayCell = sheet.getRange(rowIndex, delayIdx + 1);
+  const existingFormula = typeof delayCell.getFormula === 'function' ? delayCell.getFormula() : '';
+  const existingValue = typeof delayCell.getValue === 'function' ? delayCell.getValue() : '';
+  if (existingFormula || (existingValue !== '' && existingValue !== null && existingValue !== undefined)) return;
+  const pCol = columnIndexToLetter(plannedIdx + 1);
+  const aCol = columnIndexToLetter(actualIdx + 1);
+  if (typeof delayCell.setFormula === 'function') {
+    delayCell.setFormula(`=IF(OR(ISBLANK(${pCol}${rowIndex}),ISBLANK(${aCol}${rowIndex})),"",INT(${aCol}${rowIndex})-INT(${pCol}${rowIndex}))`);
+  }
+}
+
+function findFastagRowsForVehicle(sheet, headerRowIndex, headers, data, keyField, keyValue) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= headerRowIndex) return [];
+  const rows = sheet.getRange(1, 1, lastRow, Math.max(headers.length, sheet.getLastColumn(), 1)).getValues();
+  const actualCol = headers.findIndex(h => normalizeKey(h) === 'actual');
+  const vehicleId = fastagFieldValue(data, 'Vehicle ID');
+  const regNo = fastagFieldValue(data, 'Reg. No.');
+  const tagId = fastagFieldValue(data, 'Fastag Tag ID / RFID EPC No.');
+  const identifiers = [];
+  if (keyField && keyValue) identifiers.push([keyField, keyValue]);
+  if (vehicleId) identifiers.push(['Vehicle ID', vehicleId]);
+  if (regNo) identifiers.push(['Reg. No.', regNo]);
+  // Only match by Tag ID if neither Vehicle ID nor Reg. No. was provided, to avoid colliding across replaced tags.
+  if (!vehicleId && !regNo && tagId) identifiers.push(['Fastag Tag ID / RFID EPC No.', tagId]);
+
+  for (const [field, value] of identifiers) {
+    const group = FASTAG_FIELDS.find(fields => fields.some(name => normalizeKey(name) === normalizeKey(field)));
+    const colIdx = headers.findIndex(h => (group || [field]).some(name => normalizeKey(name) === normalizeKey(h)));
+    if (colIdx < 0) continue;
+    const matches = [];
+    for (let r = headerRowIndex; r < rows.length; r++) {
+      if (String(rows[r][colIdx] || '').trim() === String(value).trim()) {
+        const hasActual = actualCol >= 0 && String(rows[r][actualCol] || '').trim() !== '';
+        matches.push({ row: r + 1, values: rows[r], hasActual });
+      }
+    }
+    if (matches.length) return matches;
+  }
+  return [];
+}
+
+function findNextFastagRow(sheet, headerRowIndex, headers) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow > headerRowIndex) {
+    const rows = sheet.getRange(headerRowIndex + 1, 1, lastRow - headerRowIndex, Math.max(headers.length, 1)).getValues();
+    for (let i = 0; i < rows.length; i++) {
+      const emptyExceptDelay = rows[i].every((val, col) => !String(val || '').trim() || normalizeKey(headers[col] || '') === 'delay');
+      if (emptyExceptDelay) return headerRowIndex + 1 + i;
+    }
+  }
+  return Math.max(headerRowIndex + 1, lastRow + 1);
+}
+
+function writeFastagRowFields(sheet, target, headers, data, { isExisting = false, isRenewedRow = false, allowPlannedUpdate = true } = {}) {
+  if (target > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), target - sheet.getMaxRows());
+  const formulas = sheet.getRange(target, 1, 1, headers.length).getFormulas()[0] || [];
+  const existing = sheet.getRange(target, 1, 1, headers.length).getValues()[0] || [];
+  const expiryValue = fastagFieldValue(data, 'Expiry Date');
+  const plannedValue = fastagFieldValue(data, 'Planned') || expiryValue;
+
+  headers.forEach((header, i) => {
+    const name = normalizeKey(header);
+    if (!header || name === 'delay') return;
+    if (formulas[i]) return;
+    if (name === 'actual') return; // Actual is only written by renewFastagRow
+    if (name === 'planned') {
+      if (isRenewedRow || !allowPlannedUpdate) return;
+      if (plannedValue) {
+        writeFastagDateCell(sheet, target, i + 1, plannedValue, 'dd/MM/yyyy');
+      } else if (isExisting && (data['Expiry Date'] === '' || data.expiryDate === '')) {
+        sheet.getRange(target, i + 1).clearContent();
+      }
+      return;
+    }
+    if (isExisting && (name === 'timestamp' || name === 'timestamps') && existing[i]) return;
+    if (name === 'activationdate' || name === 'expirydate') {
+      const value = fastagFieldValue(data, header);
+      if (value !== undefined && value !== null && value !== '') {
+        writeFastagDateCell(sheet, target, i + 1, value, 'dd/MM/yyyy');
+      }
+      return;
+    }
+    if (name === 'timestamp' || name === 'timestamps') {
+      const ts = fastagFieldValue(data, header) || formatCustomTimestamp();
+      const cell = sheet.getRange(target, i + 1);
+      if (typeof cell.setNumberFormat === 'function') cell.setNumberFormat('M/d/yyyy HH:mm:ss');
+      cell.setValue(ts);
+      return;
+    }
+    const value = fastagFieldValue(data, header);
+    if (value !== undefined && value !== null && value !== '') {
+      sheet.getRange(target, i + 1).setValue(formatValueForSheet(value));
+    }
+  });
+
+  setFastagDelayFormula(sheet, target, headers);
+}
+
+function upsertFastagRow(sheet, headerRowIndex, headers, data, keyField, keyValue) {
+  const vehicleId = fastagFieldValue(data, 'Vehicle ID');
+  const regNo = fastagFieldValue(data, 'Reg. No.');
+  const tagId = fastagFieldValue(data, 'Fastag Tag ID / RFID EPC No.');
+  if (!vehicleId && !regNo && !tagId) {
+    return { status: 'error', message: 'Vehicle ID or Tag ID is required; no rows were changed.' };
+  }
+
+  const matches = findFastagRowsForVehicle(sheet, headerRowIndex, headers, data, keyField, keyValue);
+  const openMatches = matches.filter(m => !m.hasActual);
+  const existingMatch = openMatches.length ? openMatches[openMatches.length - 1] : (matches.length ? matches[matches.length - 1] : null);
+
+  if (existingMatch) {
+    writeFastagRowFields(sheet, existingMatch.row, headers, data, {
+      isExisting: true,
+      isRenewedRow: existingMatch.hasActual,
+      allowPlannedUpdate: !existingMatch.hasActual,
+    });
+    return { status: 'success', action: 'updated', row: existingMatch.row, vehicleId, tagId };
+  }
+
+  const target = findNextFastagRow(sheet, headerRowIndex, headers);
+  writeFastagRowFields(sheet, target, headers, data, {
+    isExisting: false,
+    isRenewedRow: false,
+    allowPlannedUpdate: true,
+  });
+  return { status: 'success', action: 'added', row: target, vehicleId, tagId };
+}
+
+function renewFastagRow(sheet, headerRowIndex, headers, data, keyField, keyValue) {
+  const vehicleId = fastagFieldValue(data, 'Vehicle ID');
+  const regNo = fastagFieldValue(data, 'Reg. No.');
+  const tagId = fastagFieldValue(data, 'Fastag Tag ID / RFID EPC No.');
+  if (!vehicleId && !regNo && !tagId) {
+    return { status: 'error', message: 'Vehicle ID or Tag ID is required to renew Fastag.' };
+  }
+
+  const matches = findFastagRowsForVehicle(sheet, headerRowIndex, headers, data, keyField, keyValue);
+  const openMatches = matches.filter(m => !m.hasActual);
+  let targetRow = openMatches.length ? openMatches[openMatches.length - 1].row : null;
+  let alreadyRenewed = false;
+
+  if (!targetRow) {
+    targetRow = findNextFastagRow(sheet, headerRowIndex, headers);
+    writeFastagRowFields(sheet, targetRow, headers, data, {
+      isExisting: false,
+      isRenewedRow: false,
+      allowPlannedUpdate: true,
+    });
+  } else {
+    // Update optional balance/remarks/document on the closing cycle only without altering Planned!
+    const existingRemarks = fastagFieldValue(data, 'Remarks');
+    if (existingRemarks !== undefined && !data['New Expiry Date']) {
+      const remCol = headers.findIndex(h => normalizeKey(h) === 'remarks');
+      if (remCol >= 0) sheet.getRange(targetRow, remCol + 1).setValue(formatValueForSheet(existingRemarks));
+    }
+    const existingDoc = fastagFieldValue(data, 'Barcode Document');
+    if (existingDoc !== undefined && !data['New Expiry Date']) {
+      const docCol = headers.findIndex(h => normalizeKey(h) === 'barcodedocument' || normalizeKey(h) === 'fastagdocument');
+      if (docCol >= 0) sheet.getRange(targetRow, docCol + 1).setValue(formatValueForSheet(existingDoc));
+    }
+  }
+
+  const actualCol = headers.findIndex(h => normalizeKey(h) === 'actual');
+  const renewalTimestamp = fastagFieldValue(data, 'Actual') || formatCustomTimestamp();
+  if (actualCol >= 0) {
+    const actualCell = sheet.getRange(targetRow, actualCol + 1);
+    const existingActual = actualCell.getValue();
+    const actualFormula = typeof actualCell.getFormula === 'function' ? actualCell.getFormula() : '';
+    if (!actualFormula && !String(existingActual || '').trim()) {
+      const dt = parseFastagDateTime(renewalTimestamp) || new Date();
+      if (typeof actualCell.setNumberFormat === 'function') actualCell.setNumberFormat('M/d/yyyy HH:mm:ss');
+      actualCell.setValue(dt);
+    } else {
+      alreadyRenewed = true;
+    }
+  }
+  setFastagDelayFormula(sheet, targetRow, headers);
+
+  const newExpiry = data['New Expiry Date'] || '';
+  let nextRow = null;
+  if (newExpiry) {
+    nextRow = findNextFastagRow(sheet, headerRowIndex, headers);
+    const nextCycleData = Object.assign({}, data, {
+      'Timestamp': data['New Timestamp'] || renewalTimestamp,
+      'Expiry Date': newExpiry,
+      'Planned': newExpiry,
+      'Actual': '',
+    });
+    writeFastagRowFields(sheet, nextRow, headers, nextCycleData, {
+      isExisting: false,
+      isRenewedRow: false,
+      allowPlannedUpdate: true,
+    });
+  }
+
+  return {
+    status: 'success',
+    action: alreadyRenewed ? 'already_renewed' : 'renewed',
+    renewedRow: targetRow,
+    nextRow: nextRow,
+    vehicleId,
+    tagId,
+  };
+}
+
+function deleteFastagRows(sheet, headerRowIndex, headers, keyField, keyValue) {
+  const data = {};
+  if (keyField && keyValue) data[keyField] = keyValue;
+  else if (keyValue) data['Vehicle ID'] = keyValue;
+  const matches = findFastagRowsForVehicle(sheet, headerRowIndex, headers, data, keyField, keyValue);
+  if (!matches.length) return { status: 'success', action: 'deleted', count: 0 };
+  deleteRowsBottomUp(sheet, matches.map(m => m.row));
+  return { status: 'success', action: 'deleted', count: matches.length };
+}
+
+function normalizePaymentStatus(value) {
+  const status = String(value === undefined || value === null ? '' : value).trim();
+  const key = status.toLowerCase().replace(/[^a-z]/g, '');
+  if (['completed', 'paymentcompleted', 'paid', 'paymentpaid'].includes(key)) return 'Payment Completed';
+  if (['pending', 'paymentpending', 'unpaid'].includes(key)) return 'Payment Pending';
+  return status;
+}
+
+function normalizePaymentData(data) {
+  const result = Object.assign({}, data || {});
+  const aliases = getChallanNumberAliases();
+  Object.keys(result).forEach(field => {
+    if (!['challanno', 'challannumber', 'paymentno', 'uniquenumber', 'uniqueno', 'sourceno'].includes(normalizeKey(field))) return;
+    const replacement = aliases[String(result[field] || '').trim().toUpperCase()];
+    if (replacement) result[field] = replacement;
+  });
+  const present = value => value !== undefined && value !== null && value !== '';
+  const read = (...names) => {
+    for (const name of names) {
+      if (present(result[name])) return result[name];
+      const key = Object.keys(result).find(key => normalizeKey(key) === normalizeKey(name) && present(result[key]));
+      if (key !== undefined) return result[key];
+    }
+    return undefined;
+  };
+  const assign = (header, ...names) => {
+    const value = read(header, ...names);
+    if (present(value)) result[header] = value;
+  };
+  const candidates = [read('paymentNo'), read('Unique Number'), String(read('id') || '').replace(/^pay_/, '')];
+  let reference = candidates.find(value => /^EMI-\d+-\d+$/i.test(String(value || '')));
+  const loan = read('emiNo');
+  const installment = Number(read('installmentNo'));
+  if (!reference && /^EMI-\d+$/i.test(String(loan || '')) && Number.isInteger(installment) && installment > 0) {
+    reference = loan + '-' + String(installment).padStart(4, '0');
+  }
+  const emi = reference || String(read('sourceType') || '').toUpperCase() === 'EMI';
+  assign('Timestamp', 'timestamp', 'createdAt');
+  assign('Vehicle Pay Number', 'vehiclePayNo');
+  if (!Object.prototype.hasOwnProperty.call(result, 'Vehicle Pay Number')) result['Vehicle Pay Number'] = '';
+  assign('Vehicle Id', 'vehicleId');
+  assign('Firm Name', 'firmName');
+  assign('Vehicle Name', 'vehicleName', 'carName');
+  assign('To Payment', ...(emi ? ['hypothecationBank', 'garageName'] : ['garageName', 'payeeName']));
+  assign('Date Of payment', 'paymentDate');
+  assign('Bill Amount', 'billAmount');
+  assign('Bill Image', 'billImage');
+  assign('Payment Status', 'paymentStatus');
+  if (present(result['Payment Status'])) {
+    result['Payment Status'] = normalizePaymentStatus(result['Payment Status']);
+    if (Object.prototype.hasOwnProperty.call(result, 'paymentStatus')) result.paymentStatus = result['Payment Status'];
+    if (result['Payment Status'] === 'Payment Completed' && !read('Date Of payment')) assign('Date Of payment', 'Actual', 'paidAt');
+  }
+  if (reference) {
+    result['Unique Number'] = reference;
+    result.paymentNo = reference;
+    result.sourceType = 'EMI';
+    const match = /^(EMI-\d+)-(\d+)$/i.exec(reference);
+    if (!present(result.emiNo)) result.emiNo = match[1];
+    if (!present(result.installmentNo)) result.installmentNo = Number(match[2]);
+  } else {
+    assign('Unique Number', 'challanNo', 'repairNo');
+  }
+  return result;
+}
+
+function upsertPaymentRow(sheet, headerRowIndex, headers, data, keyField, keyValue) {
+  const rows = sheet.getDataRange().getValues();
+  const same = (a, b) => a !== undefined && a !== null && String(a).trim() !== '' && String(a).trim().toLowerCase() === String(b || '').trim().toLowerCase();
+  const references = ['id', 'paymentNo', 'Unique Number', 'repairNo'];
+  if (keyField && keyValue) references.unshift(keyField);
+  let matches = [];
+  for (const field of references) {
+    // A loan number alone cannot identify one of its monthly payments.
+    if (normalizeKey(field) === 'emino') continue;
+    const value = normalizeKey(field) === normalizeKey(keyField || '') ? keyValue : findValueByHeader(data, field);
+    if (value === undefined || value === null || value === '') continue;
+    if (normalizeKey(field) === 'uniquenumber' && /^EMI-\d+$/i.test(String(value))) continue;
+    const column = headers.findIndex(header => normalizeKey(header) === normalizeKey(field));
+    if (column < 0) continue;
+    matches = [];
+    for (let r = headerRowIndex; r < rows.length; r++) {
+      if (same(rows[r][column], value)) matches.push(r + 1);
+    }
+    if (matches.length) break;
+  }
+  if (matches.length > 1) return { status: 'error', message: 'Multiple Payment rows match this reference; no records were changed.' };
+  const target = matches[0] || Math.max(headerRowIndex + 1, sheet.getLastRow() + 1);
+  if (target > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), target - sheet.getMaxRows());
+  const range = sheet.getRange(target, 1, 1, headers.length);
+  const formulas = range.getFormulas()[0];
+  const existing = rows[target - 1] || [];
+  const statusColumn = headers.findIndex(header => normalizeKey(header) === 'paymentstatus');
+  const alreadyPaid = statusColumn >= 0 && normalizePaymentStatus(existing[statusColumn]) === 'Payment Completed';
+  const payColumn = headers.findIndex(header => normalizeKey(header) === 'vehiclepaynumber');
+  if (payColumn >= 0 && !existing[payColumn] && !findValueByHeader(data, 'Vehicle Pay Number') && !formulas[payColumn]) {
+    let lastNumber = 0;
+    for (let r = headerRowIndex; r < rows.length; r++) {
+      const match = /^VPAY-(\d+)$/i.exec(String(rows[r][payColumn] || '').trim());
+      if (match) lastNumber = Math.max(lastNumber, Number(match[1]));
+    }
+    data['Vehicle Pay Number'] = 'VPAY-' + String(lastNumber + 1).padStart(4, '0');
+  }
+  headers.forEach((header, index) => {
+    const name = normalizeKey(header);
+    if (!header || formulas[index] || name.includes('planned') || name.includes('delay')) return;
+    const value = findValueByHeader(data, header);
+    if (value === undefined || value === null || value === '') return;
+    if (matches.length && ['id', 'vehiclepaynumber', 'timestamp', 'createdat'].includes(name) && existing[index]) return;
+    if (alreadyPaid && name === 'paymentstatus' && value !== 'Payment Completed') return;
+    sheet.getRange(target, index + 1).setValue(formatValueForSheet(value));
+  });
+  return { status: 'success', action: matches.length ? 'updated' : 'added', row: target };
 }
 
 function ensurePaymentColumns(sheet, data) {

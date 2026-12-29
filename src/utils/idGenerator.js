@@ -26,6 +26,18 @@ export const generateClaimNo = (existingClaims = []) => {
   return `CLM-${pad(maxId + 1)}`;
 };
 
+export const generateChallanNo = (existingRecords = []) => {
+  const used = new Set(existingRecords.map(record => String(typeof record === 'string' ? record : record?.challanNo || '').trim().toUpperCase()));
+  let next = 1;
+  used.forEach(value => {
+    // Older CH-123456 values came from the clock, not the new numbered series.
+    const match = /^CH-(\d{4,5})$/.exec(value);
+    if (match) next = Math.max(next, Number(match[1]) + 1);
+  });
+  while (used.has(`CH-${pad(next)}`)) next++;
+  return `CH-${pad(next)}`;
+};
+
 export const generateEmiNo = (existingCars = []) => {
   const maxId = (existingCars || []).reduce((max, car) => {
     const raw = car?.emiNo || (typeof car === 'string' ? car : '');

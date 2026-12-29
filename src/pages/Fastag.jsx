@@ -5,8 +5,9 @@ import {
   AlertTriangle, X, Car, Shield, RefreshCw, QrCode, Building, Phone, Smartphone, FileText
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { getCars, getFastags, saveFastag, deleteFastag, onStoreUpdate } from '../store/dataStore';
-import { formatDate, today } from '../utils/dateUtils';
+import { getCars, getFastags, getFastagHistory, saveFastag, renewFastag, deleteFastag, onStoreUpdate } from '../store/dataStore';
+import { formatDate, formatDateTime, today } from '../utils/dateUtils';
+import { getDefaultRenewalExpiryDate, getFastagExpiryState, isFastagRenewed } from '../utils/fastagSheet';
 import { uploadFileToDrive } from '../api/googleSheetsClient';
 import { useAuth, PAGE_KEYS } from '../context/AuthContext';
 import { ITEMS_PER_PAGE } from '../constants';
@@ -48,13 +49,24 @@ const Fastag = () => {
 
   const [cars, setCars] = useState([]);
   const [fastags, setFastags] = useState([]);
+  const [allFastagRows, setAllFastagRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'active' | 'missing' | 'low'
+  const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'active' | 'due_soon' | 'missing' | 'low'
   const [page, setPage] = useState(1);
 
   // Modals
   const [formModalCar, setFormModalCar] = useState(null); // Car for adding/editing fastag
+  const [renewModal, setRenewModal] = useState(null); // { car, ft } for renewing fastag
+  const [renewForm, setRenewForm] = useState({
+    tagId: '',
+    bankName: POPULAR_BANKS[0],
+    balance: '',
+    fastagStatus: 'Active',
+    newExpiryDate: '',
+    documentUrl: null,
+    remarks: '',
+  });
   const [viewFastag, setViewFastag] = useState(null); // Fastag for preview card
   const [balanceModal, setBalanceModal] = useState(null); // Fastag quick recharge modal
   const [newBalance, setNewBalance] = useState('');
@@ -78,9 +90,10 @@ const Fastag = () => {
 
   const loadData = useCallback(async () => {
     setLoading(true);
-    const [c, ft] = await Promise.all([getCars(), getFastags()]);
+    const [c, ft, history] = await Promise.all([getCars(), getFastags(), getFastagHistory()]);
     setCars(c);
     setFastags(ft);
+    setAllFastagRows(history);
     setLoading(false);
   }, []);
 
@@ -104,6 +117,12 @@ const Fastag = () => {
   const activeCount = cars.filter(c => {
     const ft = fastagMap[c.vehicleId] || fastagMap[c.registrationNo];
     return ft && ft.fastagStatus === 'Active';
+  }).length;
+  const dueOrExpiredCount = cars.filter(c => {
+    const ft = fastagMap[c.vehicleId] || fastagMap[c.registrationNo];
+    if (!ft || isFastagRenewed(ft)) return false;
+    const exp = getFastagExpiryState(ft);
+    return exp.state === 'expired' || exp.state === 'due_soon';
   }).length;
   const missingCount = totalCars - activeCount;
   const totalBalance = cars.reduce((sum, c) => {
@@ -130,6 +149,10 @@ const Fastag = () => {
 
     let matchesFilter = true;
     if (statusFilter === 'active') matchesFilter = isAdded && ft.fastagStatus === 'Active';
+    if (statusFilter === 'due_soon') {
+      const exp = isAdded && !isFastagRenewed(ft) ? getFastagExpiryState(ft) : null;
+      matchesFilter = !!exp && (exp.state === 'expired' || exp.state === 'due_soon');
+    }
     if (statusFilter === 'missing') matchesFilter = !isAdded || ft.fastagStatus === 'Not Added';
     if (statusFilter === 'low') matchesFilter = isLow;
 
@@ -255,6 +278,68 @@ const Fastag = () => {
     }
   };
 
+  // Open Renew Fastag modal
+  const handleOpenRenew = (car, ft) => {
+    setRenewModal({ car, ft });
+    setRenewForm({
+      tagId: ft.tagId || '',
+      bankName: ft.bankName || POPULAR_BANKS[0],
+      balance: ft.balance || '0',
+      fastagStatus: 'Active',
+      newExpiryDate: getDefaultRenewalExpiryDate(ft),
+      documentUrl: null,
+      remarks: '',
+    });
+  };
+
+  // Submit Fastag Renewal (fills Actual on old Planned expiry row, starts next Planned cycle)
+  const handleRenewSubmit = async (e) => {
+    e.preventDefault();
+    if (!renewModal) return;
+    setSubmitting(true);
+    try {
+      const { car, ft } = renewModal;
+      let finalDocUrl = renewForm.documentUrl;
+      if (renewForm.documentUrl?.url && renewForm.documentUrl.url.startsWith('data:')) {
+        const driveUrl = await uploadFileToDrive(
+          renewForm.documentUrl.url,
+          `${car.registrationNo || 'car'}_Fastag_Renew_${Date.now().toString().slice(-6)}`,
+          renewForm.documentUrl.type
+        );
+        if (driveUrl) finalDocUrl = driveUrl;
+      } else if (typeof renewForm.documentUrl === 'object' && renewForm.documentUrl?.url) {
+        finalDocUrl = renewForm.documentUrl.url;
+      }
+
+      await renewFastag(car.vehicleId, {
+        registrationNo: car.registrationNo,
+        carName: car.carName,
+        firmName: car.firmName || '',
+        fuelType: car.fuelType || '',
+        owner: car.nameOfOwner || '',
+        tagId: renewForm.tagId.trim() || ft.tagId,
+        bankName: renewForm.bankName || ft.bankName,
+        balance: renewForm.balance !== '' ? renewForm.balance : ft.balance,
+        fastagStatus: renewForm.fastagStatus || 'Active',
+        newExpiryDate: renewForm.newExpiryDate || '',
+        documentUrl: finalDocUrl || ft.documentUrl || '',
+        remarks: renewForm.remarks,
+      });
+
+      toast.success(
+        renewForm.newExpiryDate
+          ? `Fastag renewed for ${car.registrationNo}. Actual saved & next Planned set to ${formatDate(renewForm.newExpiryDate)}.`
+          : `Fastag renewal Actual recorded for ${car.registrationNo}.`
+      );
+      setRenewModal(null);
+      await loadData();
+    } catch (err) {
+      toast.error(err.message || 'Failed to renew Fastag');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   // Remove Fastag
   const handleDelete = async (car) => {
     if (!window.confirm(`Are you sure you want to remove Fastag for ${car.registrationNo}?`)) return;
@@ -369,6 +454,13 @@ const Fastag = () => {
               Active ({activeCount})
             </button>
             <button
+              className={`btn btn-sm ${statusFilter === 'due_soon' ? 'btn-danger' : 'btn-outline'}`}
+              style={statusFilter === 'due_soon' ? { background: '#dc2626', borderColor: '#dc2626', color: '#fff' } : {}}
+              onClick={() => { setStatusFilter('due_soon'); setPage(1); }}
+            >
+              Due / Expired ({dueOrExpiredCount})
+            </button>
+            <button
               className={`btn btn-sm ${statusFilter === 'missing' ? 'btn-warning' : 'btn-outline'}`}
               style={statusFilter === 'missing' ? { background: '#d97706', borderColor: '#d97706', color: '#fff' } : {}}
               onClick={() => { setStatusFilter('missing'); setPage(1); }}
@@ -407,7 +499,8 @@ const Fastag = () => {
                   <th>Fuel</th>
                   <th>Owner</th>
                   <th style={{ textAlign: 'center' }}>Fastag Status</th>
-                  <th style={{ textAlign: 'center', minWidth: 170 }}>Action</th>
+                  <th style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>Planned (Expiry) / Actual</th>
+                  <th style={{ textAlign: 'center', minWidth: 210 }}>Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -481,6 +574,43 @@ const Fastag = () => {
                         )}
                       </td>
 
+                      {/* Planned (Expiry) / Actual column */}
+                      <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
+                        {isAdded ? (() => {
+                          const planned = ft.plannedDate || ft.expiryDate;
+                          const exp = getFastagExpiryState(ft);
+                          const renewed = isFastagRenewed(ft);
+                          return (
+                            <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
+                              <span style={{ fontSize: 12, fontWeight: 700, color: '#0f172a' }}>
+                                {planned ? formatDate(planned) : '—'}
+                              </span>
+                              {renewed ? (
+                                <span style={{
+                                  fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 12,
+                                  background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0'
+                                }}>
+                                  Renewed: {formatDateTime(ft.actualDate)}
+                                </span>
+                              ) : planned ? (
+                                <span style={{
+                                  fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 12,
+                                  background: exp.state === 'expired' ? '#fef2f2' : exp.state === 'due_soon' ? '#fffbeb' : '#f1f5f9',
+                                  color: exp.state === 'expired' ? '#dc2626' : exp.state === 'due_soon' ? '#b45309' : '#475569',
+                                  border: `1px solid ${exp.state === 'expired' ? '#fecaca' : exp.state === 'due_soon' ? '#fde68a' : '#e2e8f0'}`
+                                }}>
+                                  {exp.label}
+                                </span>
+                              ) : (
+                                <span style={{ fontSize: 10.5, color: '#94a3b8' }}>No expiry set</span>
+                              )}
+                            </div>
+                          );
+                        })() : (
+                          <span style={{ color: '#94a3b8', fontSize: 12 }}>—</span>
+                        )}
+                      </td>
+
                       {/* Action column */}
                       <td style={{ textAlign: 'center' }}>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -526,6 +656,15 @@ const Fastag = () => {
                               )}
                               {canEdit && (
                                 <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenRenew(car, ft)}
+                                    className="btn btn-primary btn-xs"
+                                    title="Renew Fastag (records Actual timestamp)"
+                                    style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 700, background: '#059669', borderColor: '#059669' }}
+                                  >
+                                    <RefreshCw size={12} /> Renew
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => { setBalanceModal(ft); setNewBalance(ft.balance || '0'); }}
@@ -738,13 +877,16 @@ const Fastag = () => {
 
               {/* Expiry Date */}
               <div className="form-group">
-                <label className="form-label">Tag Expiry / Validity Date (Optional)</label>
+                <label className="form-label">Tag Expiry / Validity Date (Planned Date)</label>
                 <input
                   type="date"
                   className="form-input"
                   value={formData.expiryDate}
                   onChange={e => setFormData({ ...formData, expiryDate: e.target.value })}
                 />
+                <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>
+                  Sheet ke <strong>Planned</strong> column me yahi Expiry Date save hogi.
+                </div>
               </div>
             </div>
 
@@ -899,10 +1041,51 @@ const Fastag = () => {
                   <div style={{ fontWeight: 600, color: '#0f172a' }}>{formatDate(ft.activationDate) || '—'}</div>
                 </div>
                 <div>
-                  <span style={{ color: '#64748b', fontSize: 12 }}>Expiry Date:</span>
-                  <div style={{ fontWeight: 600, color: '#0f172a' }}>{formatDate(ft.expiryDate) || '—'}</div>
+                  <span style={{ color: '#64748b', fontSize: 12 }}>Expiry Date (Planned):</span>
+                  <div style={{ fontWeight: 600, color: '#0f172a' }}>{formatDate(ft.plannedDate || ft.expiryDate) || '—'}</div>
+                </div>
+                <div>
+                  <span style={{ color: '#64748b', fontSize: 12 }}>Renewal Actual:</span>
+                  <div style={{ fontWeight: 600, color: ft.actualDate ? '#047857' : '#64748b' }}>
+                    {ft.actualDate ? formatDateTime(ft.actualDate) : 'Pending Renewal'}
+                  </div>
+                </div>
+                <div>
+                  <span style={{ color: '#64748b', fontSize: 12 }}>Delay (Days):</span>
+                  <div style={{ fontWeight: 600, color: Number(ft.delay) > 0 ? '#dc2626' : '#0f172a' }}>
+                    {ft.delay !== '' && ft.delay !== undefined && ft.delay !== null ? ft.delay : '—'}
+                  </div>
                 </div>
               </div>
+
+              {/* Renewal History */}
+              {(() => {
+                const carHistory = allFastagRows
+                  .filter(r => (car.vehicleId && r.vehicleId === car.vehicleId) || (car.registrationNo && r.registrationNo === car.registrationNo))
+                  .sort((a, b) => (Number(b._row) || 0) - (Number(a._row) || 0));
+                if (carHistory.length <= 1) return null;
+                return (
+                  <div style={{ border: '1px solid #e2e8f0', borderRadius: 10, padding: 12 }}>
+                    <div style={{ fontSize: 12, fontWeight: 800, color: '#334155', marginBottom: 8 }}>
+                      Renewal History ({carHistory.length} cycles)
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {carHistory.map((h, i) => (
+                        <div key={h.id || i} style={{
+                          display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                          fontSize: 11.5, padding: '6px 8px', borderRadius: 6,
+                          background: isFastagRenewed(h) ? '#f8fafc' : '#ecfdf5',
+                          border: `1px solid ${isFastagRenewed(h) ? '#e2e8f0' : '#a7f3d0'}`
+                        }}>
+                          <span><strong>Planned:</strong> {formatDate(h.plannedDate || h.expiryDate)}</span>
+                          <span><strong>Actual:</strong> {h.actualDate ? formatDateTime(h.actualDate) : 'Open'}</span>
+                          <span><strong>Delay:</strong> {h.delay !== '' && h.delay !== undefined ? `${h.delay}d` : '—'}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {ft.documentUrl && (
                 <div style={{ display: 'flex', justifyContent: 'center' }}>
@@ -929,6 +1112,20 @@ const Fastag = () => {
                     style={{ background: '#059669', borderColor: '#059669' }}
                     onClick={() => {
                       const c = car;
+                      const f = ft;
+                      setViewFastag(null);
+                      handleOpenRenew(c, f);
+                    }}
+                  >
+                    <RefreshCw size={14} /> Renew Fastag
+                  </button>
+                )}
+                {isAdmin && (
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => {
+                      const c = car;
                       setViewFastag(null);
                       handleOpenForm(c);
                     }}
@@ -940,6 +1137,117 @@ const Fastag = () => {
             </div>
           );
         })()}
+      </Modal>
+
+      {/* ─── RENEW FASTAG MODAL ─── */}
+      <Modal
+        isOpen={!!renewModal}
+        onClose={() => setRenewModal(null)}
+        title={renewModal ? `Renew Fastag — ${renewModal.car.registrationNo}` : 'Renew Fastag'}
+        icon={RefreshCw}
+        size="md"
+      >
+        {renewModal && (
+          <form onSubmit={handleRenewSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{
+              background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: 10,
+              padding: '10px 14px', fontSize: 12.5, color: '#064e3b'
+            }}>
+              <div><strong>{renewModal.car.carName}</strong> ({renewModal.car.vehicleId}) · {renewModal.car.registrationNo}</div>
+              <div style={{ marginTop: 4 }}>
+                Current Planned (Expiry Date): <strong>{formatDate(renewModal.ft.plannedDate || renewModal.ft.expiryDate) || 'Not Set'}</strong>
+              </div>
+              <div style={{ marginTop: 2, fontSize: 11.5, color: '#047857' }}>
+                Submit karne par current row ke <strong>Actual</strong> me abhi ka renewal timestamp save hoga aur <strong>Delay</strong> auto-calculate hoga.
+              </div>
+            </div>
+
+            <div className="form-grid-2">
+              <div className="form-group">
+                <label className="form-label">New Expiry / Validity Date (Next Planned)</label>
+                <input
+                  type="date"
+                  className="form-input"
+                  value={renewForm.newExpiryDate}
+                  onChange={e => setRenewForm({ ...renewForm, newExpiryDate: e.target.value })}
+                />
+                <div style={{ fontSize: 11, color: '#64748b', marginTop: 3 }}>
+                  Blank chhodne par sirf current cycle close hoga (Actual save hoga).
+                </div>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Updated Wallet Balance (₹)</label>
+                <input
+                  type="number"
+                  min="0"
+                  className="form-input"
+                  value={renewForm.balance}
+                  onChange={e => setRenewForm({ ...renewForm, balance: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <div className="form-grid-2">
+              <div className="form-group">
+                <label className="form-label">Fastag Tag ID (same ya naya)</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  style={{ fontFamily: 'monospace', fontWeight: 700 }}
+                  value={renewForm.tagId}
+                  onChange={e => setRenewForm({ ...renewForm, tagId: e.target.value.toUpperCase() })}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Issuing Bank / Provider</label>
+                <select
+                  className="form-select"
+                  value={renewForm.bankName}
+                  onChange={e => setRenewForm({ ...renewForm, bankName: e.target.value })}
+                >
+                  {POPULAR_BANKS.map(b => (
+                    <option key={b} value={b}>{b}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Renewal Receipt / Document (Optional)</label>
+              <FileUpload
+                value={renewForm.documentUrl}
+                onChange={file => setRenewForm({ ...renewForm, documentUrl: file })}
+                label="Upload Renewal Receipt or New Fastag Copy"
+                accept="image/*,application/pdf"
+              />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Renewal Remarks</label>
+              <textarea
+                className="form-input"
+                rows={2}
+                placeholder="e.g. Renewed on time, KYC updated"
+                value={renewForm.remarks}
+                onChange={e => setRenewForm({ ...renewForm, remarks: e.target.value })}
+              />
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 12, borderTop: '1px solid #e2e8f0' }}>
+              <button type="button" className="btn btn-outline" disabled={submitting} onClick={() => setRenewModal(null)}>
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={submitting}
+                style={{ background: '#059669', borderColor: '#059669', fontWeight: 800 }}
+              >
+                {submitting ? 'Renewing...' : 'Confirm Renewal (Save Actual)'}
+              </button>
+            </div>
+          </form>
+        )}
       </Modal>
 
       {/* ─── QUICK RECHARGE / BALANCE MODAL ─── */}

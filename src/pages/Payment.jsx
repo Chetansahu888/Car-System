@@ -1,5 +1,6 @@
 // pages/Payment.jsx
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useFirmName } from '../hooks/useFirmName';
 import {
   CreditCard, Search, Eye, X, ExternalLink, CheckCircle,
@@ -14,6 +15,7 @@ import { resolvePaymentDetails, assignVehiclePayNumbers } from '../utils/payment
 import { openDocument } from '../utils/fileUtils';
 import PaymentSourceDetails from '../components/shared/PaymentSourceDetails';
 import { isEmiPayment, paymentReference, buildGooglePaymentFormUrl, getPaymentHistory } from '../utils/emiWorkflow';
+import { isChallanPayment } from '../utils/challanWorkflow';
 import { ITEMS_PER_PAGE } from '../constants';
 import { useAuth, PAGE_KEYS } from '../context/AuthContext';
 import ReadOnlyNotice from '../components/shared/ReadOnlyNotice';
@@ -24,14 +26,15 @@ import EmptyState from '../components/ui/EmptyState';
 import SpeedingCarLoader from '../components/ui/SpeedingCarLoader';
 
 const Payment = () => {
+  const [searchParams] = useSearchParams();
   const getFirmName = useFirmName();
-  const [activeTab, setActiveTab] = useState('pending'); // 'pending' | 'history'
+  const [activeTab, setActiveTab] = useState(() => searchParams.get('tab') === 'history' ? 'history' : 'pending'); // 'pending' | 'history'
   const [deliveries, setDeliveries] = useState([]);
   const [repairs, setRepairs] = useState([]);
   const [payments, setPayments] = useState([]);
   const [sourceData, setSourceData] = useState({});
   const [initialLoading, setInitialLoading] = useState(true);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() => searchParams.get('search') || '');
   const [page, setPage] = useState(1);
   const [viewModalDelivery, setViewModalDelivery] = useState(null);
 
@@ -83,7 +86,7 @@ const Payment = () => {
     };
   });
 
-  const pendingPayments = [...repairPendingPayments, ...payments.filter(p => isEmiPayment(p) && p.paymentStatus !== 'Payment Completed')];
+  const pendingPayments = [...repairPendingPayments, ...payments.filter(p => (isEmiPayment(p) || isChallanPayment(p)) && p.paymentStatus !== 'Payment Completed')];
 
   // History payments
   const historyPayments = getPaymentHistory(payments);
@@ -148,7 +151,7 @@ const Payment = () => {
       <div className="page-header">
         <div>
           <h1 className="page-title">Payment</h1>
-          <p className="page-subtitle">Process repair bills and completed EMI entries via Google Payment Form</p>
+          <p className="page-subtitle">Process repair bills, submitted EMI installments and challans via Google Payment Form</p>
         </div>
       </div>
 

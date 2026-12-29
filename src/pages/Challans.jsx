@@ -1,23 +1,26 @@
 // pages/Challans.jsx
 import { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
-  AlertTriangle, Search, Plus, Eye, CheckCircle2, Clock,
-  FileText, X, Car, CreditCard, Shield, ExternalLink, Trash2, Calendar
+  AlertTriangle, Search, Plus, CheckCircle2, Clock,
+  X, Car, RefreshCw
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { getCars, getChallans, addChallan, updateChallan, deleteChallan, onStoreUpdate } from '../store/dataStore';
-import { formatDate, today } from '../utils/dateUtils';
+import { getCars, getChallans, addChallan, updateChallan, submitChallanForPayment, deleteChallan, onStoreUpdate, syncAllFromSheets } from '../store/dataStore';
+import { isChallanSubmitted } from '../utils/challanWorkflow';
+import { today } from '../utils/dateUtils';
 import { uploadFileToDrive } from '../api/googleSheetsClient';
 import { useAuth, PAGE_KEYS } from '../context/AuthContext';
 import { ITEMS_PER_PAGE } from '../constants';
 import Modal from '../components/ui/Modal';
-import Badge from '../components/ui/Badge';
 import Pagination from '../components/ui/Pagination';
 import EmptyState from '../components/ui/EmptyState';
 import FileUpload from '../components/ui/FileUpload';
 import ReadOnlyNotice from '../components/shared/ReadOnlyNotice';
 import SpeedingCarLoader from '../components/ui/SpeedingCarLoader';
-import { openDocument } from '../utils/fileUtils';
+import ChallanDetailsTable from '../components/shared/ChallanDetailsTable';
+import ChallanSubmissionForm from '../components/shared/ChallanSubmissionForm';
+import { generateChallanNo } from '../utils/idGenerator';
 
 const COMMON_CHALLAN_REASONS = [
   'Over Speeding',
@@ -35,21 +38,26 @@ const COMMON_CHALLAN_REASONS = [
 ];
 
 const Challans = () => {
+  const navigate = useNavigate();
   const { canEditPage, isAdmin } = useAuth();
   const canEdit = canEditPage(PAGE_KEYS.CHALLANS);
 
   const [cars, setCars] = useState([]);
   const [challans, setChallans] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'pending' | 'clear' | 'paid'
+  const [statusFilter, setStatusFilter] = useState('pending');
+  const [chooseVehicle, setChooseVehicle] = useState(false);
+  const [vehicleToIssue, setVehicleToIssue] = useState('');
+  const [sendingChallan, setSendingChallan] = useState(null);
+  const [submissionReview, setSubmissionReview] = useState(null);
   const [page, setPage] = useState(1);
 
   // Dialog & Modal States
   const [confirmCar, setConfirmCar] = useState(null); // Car for confirmation dialog
   const [formModalCar, setFormModalCar] = useState(null); // Car for which form is open
   const [editChallan, setEditChallan] = useState(null); // Challan being edited
-  const [viewCarHistory, setViewCarHistory] = useState(null); // Car for which history is viewed
   const [submitting, setSubmitting] = useState(false);
 
   // Form State
@@ -66,6 +74,7 @@ const Challans = () => {
     paymentDate: '',
     transactionId: '',
     documentUrl: null,
+    paymentReceipt: null,
     remarks: '',
   });
 
@@ -79,11 +88,26 @@ const Challans = () => {
 
   useEffect(() => {
     loadData();
+    syncAllFromSheets(true, true).then(() => loadData());
     const unsub = onStoreUpdate(() => {
       loadData();
     });
     return unsub;
   }, [loadData]);
+
+  const refreshFromSheet = async () => {
+    setRefreshing(true);
+    try {
+      if (!await syncAllFromSheets(false, true)) throw new Error('Sheet sync failed. Saved local records are preserved.');
+      await loadData();
+      setPage(1);
+      toast.success('Challan data refreshed from Google Sheet');
+    } catch (error) {
+      toast.error(error.message || 'Could not refresh challans');
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   // Group challans by vehicleId
   const challansByVehicle = cars.reduce((acc, car) => {
@@ -95,36 +119,34 @@ const Challans = () => {
   // Stats calculation
   const totalFleet = cars.length;
   const vehiclesWithChallans = Object.values(challansByVehicle).filter(list => list.length > 0).length;
-  const pendingChallans = challans.filter(ch => ch.paymentStatus === 'Pending');
+  const pendingChallans = challans.filter(ch => !isChallanSubmitted(ch));
+  const completedChallans = challans.filter(isChallanSubmitted);
   const totalPendingAmount = pendingChallans.reduce((sum, ch) => sum + (Number(ch.challanAmount) || 0), 0);
   const paidChallans = challans.filter(ch => ch.paymentStatus === 'Paid');
 
-  // Filter cars based on search and status
-  const filteredCars = cars.filter(car => {
-    const q = search.toLowerCase();
-    const carChallans = challansByVehicle[car.vehicleId] || [];
-    const hasPending = carChallans.some(ch => ch.paymentStatus === 'Pending');
-    const hasPaidOnly = carChallans.length > 0 && !hasPending;
-    const isClear = carChallans.length === 0;
-
-    const matchesSearch = !q ||
-      car.carName?.toLowerCase().includes(q) ||
-      car.vehicleId?.toLowerCase().includes(q) ||
-      car.registrationNo?.toLowerCase().includes(q) ||
-      car.firmName?.toLowerCase().includes(q) ||
-      car.nameOfOwner?.toLowerCase().includes(q) ||
-      carChallans.some(ch => ch.driverName?.toLowerCase().includes(q) || ch.challanNo?.toLowerCase().includes(q));
-
-    let matchesStatus = true;
-    if (statusFilter === 'pending') matchesStatus = hasPending;
-    if (statusFilter === 'clear') matchesStatus = isClear;
-    if (statusFilter === 'paid') matchesStatus = hasPaidOnly;
-
-    return matchesSearch && matchesStatus;
+  // Every saved challan gets its own row, including multiple notices for one vehicle.
+  const filteredChallans = challans.map(ch => {
+    const car = cars.find(car => car.vehicleId === ch.vehicleId) || {};
+    const reason = ch.reasonOfChallan || '';
+    const category = COMMON_CHALLAN_REASONS.find(category => reason === category || reason.startsWith(`${category} - `));
+    const row = {
+      ...ch, carName: ch.carName || car.carName, firmName: ch.firmName || car.firmName,
+      registrationNo: ch.registrationNo || car.registrationNo, fuelType: ch.fuelType || car.fuelType,
+      owner: ch.owner || car.nameOfOwner,
+      reasonCategory: ch.reasonCategory || category || reason,
+      reasonDetails: ch.reasonDetails || (category ? reason.slice(category.length).replace(/^ - /, '') : ''),
+    };
+    return { ...row, vehicle: { ...car, vehicleId: row.vehicleId, carName: row.carName, registrationNo: row.registrationNo, firmName: row.firmName, fuelType: row.fuelType, nameOfOwner: row.owner } };
+  }).filter(ch => {
+    if (isChallanSubmitted(ch) !== (statusFilter === 'completed')) return false;
+    const q = search.trim().toLowerCase();
+    return !q || [ch.challanNo, ch.vehicleId, ch.carName, ch.registrationNo, ch.firmName, ch.owner,
+      ch.driverName, ch.driverMobile, ch.reasonOfChallan, ch.location, ch.challanAmount, ch.transactionId, ch.remarks]
+      .some(value => String(value || '').toLowerCase().includes(q));
   });
 
-  const totalPages = Math.ceil(filteredCars.length / ITEMS_PER_PAGE) || 1;
-  const pagedCars = filteredCars.slice((page - 1) * ITEMS_PER_PAGE, page * ITEMS_PER_PAGE);
+  const totalPages = Math.ceil(filteredChallans.length / ITEMS_PER_PAGE) || 1;
+  const pagedChallans = filteredChallans.slice((page - 1) * ITEMS_PER_PAGE, page * ITEMS_PER_PAGE);
 
   // Trigger Action button on table row
   const handleActionClick = (car) => {
@@ -142,13 +164,14 @@ const Challans = () => {
       reasonDetails: '',
       driverName: '',
       driverMobile: '',
-      challanNo: `CH-${Date.now().toString().slice(-6)}`,
+      challanNo: generateChallanNo(challans),
       challanAmount: '',
       location: '',
       paymentStatus: 'Pending',
       paymentDate: '',
       transactionId: '',
       documentUrl: null,
+      paymentReceipt: null,
       remarks: '',
     });
     setFormModalCar(targetCar);
@@ -161,8 +184,8 @@ const Challans = () => {
     const isStandardReason = COMMON_CHALLAN_REASONS.includes(challan.reasonOfChallan);
     setFormData({
       dateOfChallan: challan.dateOfChallan || today(),
-      reasonCategory: isStandardReason ? challan.reasonOfChallan : 'Other Traffic Violation (अन्य उल्लंघन)',
-      reasonDetails: isStandardReason ? '' : (challan.reasonOfChallan || ''),
+      reasonCategory: challan.reasonCategory || (isStandardReason ? challan.reasonOfChallan : 'Other Traffic Violation (अन्य उल्लंघन)'),
+      reasonDetails: challan.reasonDetails ?? (isStandardReason ? '' : (challan.reasonOfChallan || '')),
       driverName: challan.driverName || '',
       driverMobile: challan.driverMobile || '',
       challanNo: challan.challanNo || '',
@@ -172,9 +195,9 @@ const Challans = () => {
       paymentDate: challan.paymentDate || '',
       transactionId: challan.transactionId || '',
       documentUrl: challan.documentUrl || null,
+      paymentReceipt: challan.paymentReceipt || null,
       remarks: challan.remarks || '',
     });
-    setViewCarHistory(null);
   };
 
   // Submit Challan Form
@@ -196,6 +219,12 @@ const Challans = () => {
     setSubmitting(true);
     try {
       let finalDocUrl = formData.documentUrl;
+      let finalReceipt = typeof formData.paymentReceipt === 'string' ? formData.paymentReceipt : formData.paymentReceipt?.url || '';
+      if (finalReceipt.startsWith('data:')) {
+        const receiptUrl = await uploadFileToDrive(finalReceipt, `${formModalCar.vehicleId}_Payment_Receipt_${formData.challanNo}`, formData.paymentReceipt?.type || 'application/pdf');
+        if (!receiptUrl) throw new Error('Payment receipt upload failed. Please try again.');
+        finalReceipt = receiptUrl;
+      }
 
       // Handle Drive file upload if local blob/data
       if (formData.documentUrl?.url && formData.documentUrl.url.startsWith('data:')) {
@@ -222,6 +251,8 @@ const Challans = () => {
         owner: formModalCar.nameOfOwner || '',
         dateOfChallan: formData.dateOfChallan,
         reasonOfChallan: combinedReason,
+        reasonCategory: formData.reasonCategory,
+        reasonDetails: formData.reasonDetails,
         driverName: formData.driverName,
         driverMobile: formData.driverMobile,
         challanNo: formData.challanNo,
@@ -231,6 +262,7 @@ const Challans = () => {
         paymentDate: formData.paymentStatus === 'Paid' ? (formData.paymentDate || today()) : '',
         transactionId: formData.transactionId,
         documentUrl: finalDocUrl,
+        paymentReceipt: finalReceipt,
         remarks: formData.remarks,
       };
 
@@ -244,6 +276,8 @@ const Challans = () => {
 
       setFormModalCar(null);
       setEditChallan(null);
+      setStatusFilter(editChallan && isChallanSubmitted(editChallan) ? 'completed' : 'pending');
+      setPage(1);
       await loadData();
     } catch (err) {
       toast.error(err.message || 'Failed to save Challan');
@@ -252,19 +286,33 @@ const Challans = () => {
     }
   };
 
-  // Quick mark as Paid
-  const handleMarkAsPaid = async (challan) => {
+  const handleSubmitToPayment = challan => {
+    if (canEdit && !sendingChallan) setSubmissionReview(challan);
+  };
+
+  const confirmSubmitToPayment = async updates => {
+    if (!submissionReview || sendingChallan || !canEdit) return;
+    const challan = submissionReview;
+    setSendingChallan(challan.id);
     try {
-      await updateChallan(challan.id, {
-        paymentStatus: 'Paid',
-        paymentDate: today(),
-      });
-      toast.success('Challan marked as Paid');
-      loadData();
+      const amount = Number(updates.challanAmount);
+      if (!(amount > 0)) throw new Error('Enter a valid challan amount.');
+      if (amount !== Number(challan.challanAmount) || updates.remarks !== (challan.remarks || '')) {
+        await updateChallan(challan.id, { challanAmount: updates.challanAmount, remarks: updates.remarks });
+      }
+      await submitChallanForPayment(challan.id);
+      toast.success('Challan completed and sent to Payment');
+      setSubmissionReview(null);
+      setStatusFilter('completed');
+      setPage(1);
+      await loadData();
     } catch (err) {
-      toast.error(err.message || 'Failed to update status');
+      toast.error(err.message || 'Failed to submit challan');
+    } finally {
+      setSendingChallan(null);
     }
   };
+  const openChallanPayment = challan => navigate(`/payment?tab=${challan.paymentStatus === 'Paid' ? 'history' : 'pending'}&search=${encodeURIComponent(challan.challanNo)}`);
 
   // Delete challan
   const handleDeleteChallan = async (challanId) => {
@@ -298,6 +346,10 @@ const Challans = () => {
             Track traffic challans, driver liabilities, violations, and fine settlement status for fleet vehicles
           </p>
         </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button type="button" className="btn btn-outline" disabled={refreshing} onClick={refreshFromSheet}><RefreshCw size={16} /> {refreshing ? 'Refreshing...' : 'Refresh from Sheet'}</button>
+          {canEdit && <button type="button" className="btn btn-danger" onClick={() => { setVehicleToIssue(''); setChooseVehicle(true); }}><Plus size={16} /> Issue Challan</button>}
+        </div>
       </div>
 
       {/* Metric Cards in Horizontal Boxes */}
@@ -328,14 +380,14 @@ const Challans = () => {
 
         <div className="stat-card" style={{ background: '#ffffff', padding: '16px 20px', borderRadius: 14, boxShadow: '0 2px 8px rgba(0,0,0,0.04)', border: '1px solid #e2e8f0', borderLeftWidth: 4, borderLeftColor: '#ef4444' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-            <span style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: 0.5 }}>Pending Challans</span>
+            <span style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: 0.5 }}>Pending Submission</span>
             <div style={{ width: 32, height: 32, borderRadius: 8, background: '#fef2f2', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ef4444' }}>
               <Clock size={18} />
             </div>
           </div>
           <div style={{ fontSize: 26, fontWeight: 800, color: '#dc2626', lineHeight: 1 }}>{pendingChallans.length}</div>
           <div style={{ fontSize: 11.5, color: '#dc2626', marginTop: 6, fontWeight: 700 }}>
-            ₹{totalPendingAmount.toLocaleString('en-IN')} Unpaid Fine
+            ₹{totalPendingAmount.toLocaleString('en-IN')} awaiting submission
           </div>
         </div>
 
@@ -367,12 +419,6 @@ const Challans = () => {
 
           <div style={{ display: 'flex', gap: 6 }}>
             <button
-              className={`btn btn-sm ${statusFilter === 'all' ? 'btn-primary' : 'btn-outline'}`}
-              onClick={() => { setStatusFilter('all'); setPage(1); }}
-            >
-              All ({cars.length})
-            </button>
-            <button
               className={`btn btn-sm ${statusFilter === 'pending' ? 'btn-danger' : 'btn-outline'}`}
               style={statusFilter === 'pending' ? { background: '#ef4444', borderColor: '#ef4444', color: '#fff' } : {}}
               onClick={() => { setStatusFilter('pending'); setPage(1); }}
@@ -380,13 +426,15 @@ const Challans = () => {
               Pending ({pendingChallans.length})
             </button>
             <button
-              className={`btn btn-sm ${statusFilter === 'clear' ? 'btn-success' : 'btn-outline'}`}
-              style={statusFilter === 'clear' ? { background: '#059669', borderColor: '#059669', color: '#fff' } : {}}
-              onClick={() => { setStatusFilter('clear'); setPage(1); }}
+              className={`btn btn-sm ${statusFilter === 'completed' ? 'btn-success' : 'btn-outline'}`}
+              style={statusFilter === 'completed' ? { background: '#059669', borderColor: '#059669', color: '#fff' } : {}}
+              onClick={() => { setStatusFilter('completed'); setPage(1); }}
             >
-              No Challans
+              Complete ({completedChallans.length})
             </button>
           </div>
+
+          <span style={{ fontSize: 12, color: '#64748b' }}>{filteredChallans.length} challans · Scroll horizontally for all details</span>
 
           {search && (
             <button className="btn btn-ghost btn-sm" onClick={() => setSearch('')}>
@@ -401,137 +449,24 @@ const Challans = () => {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '48px 0' }}>
               <SpeedingCarLoader size="medium" />
             </div>
-          ) : pagedCars.length === 0 ? (
+          ) : pagedChallans.length === 0 ? (
             <EmptyState
               icon={AlertTriangle}
-              title="No Vehicles Found"
-              message="Adjust your search filters or ensure vehicles are added in Purchase Car."
+              title={statusFilter === 'pending' ? 'No pending challans' : 'No submitted challans'}
+              message={statusFilter === 'pending' ? 'Use Issue Challan to save a challan here. Then submit it to Payment.' : 'Submitted challans appear here with their payment status.'}
             />
           ) : (
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Vehicle ID</th>
-                  <th>Car Name</th>
-                  <th>Firm Name</th>
-                  <th>Reg. No.</th>
-                  <th>Fuel</th>
-                  <th>Owner</th>
-                  <th style={{ textAlign: 'center' }}>Challan Status</th>
-                  <th style={{ textAlign: 'center', minWidth: 160 }}>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pagedCars.map(car => {
-                  const carChallans = challansByVehicle[car.vehicleId] || [];
-                  const pendingList = carChallans.filter(c => c.paymentStatus === 'Pending');
-                  const hasChallan = carChallans.length > 0;
-
-                  return (
-                    <tr key={car.vehicleId}>
-                      <td>
-                        <span style={{ fontFamily: 'monospace', fontWeight: 800, color: '#059669' }}>
-                          {car.vehicleId}
-                        </span>
-                      </td>
-                      <td>
-                        <div style={{ fontWeight: 700, color: '#0f172a' }}>{car.carName}</div>
-                        {car.modelNo && <div style={{ fontSize: 11.5, color: '#64748b' }}>{car.modelNo}</div>}
-                      </td>
-                      <td>
-                        <span style={{ fontWeight: 600, color: '#334155' }}>
-                          {car.firmName || '—'}
-                        </span>
-                      </td>
-                      <td>
-                        <span style={{
-                          fontWeight: 700,
-                          background: '#f8fafc',
-                          padding: '3px 8px',
-                          borderRadius: 6,
-                          border: '1px solid #e2e8f0',
-                          letterSpacing: 0.5
-                        }}>
-                          {car.registrationNo || '—'}
-                        </span>
-                      </td>
-                      <td>
-                        <Badge label={car.fuelType || '—'} variant="info" />
-                      </td>
-                      <td>
-                        <span style={{ color: '#475569', fontWeight: 500 }}>
-                          {car.nameOfOwner || '—'}
-                        </span>
-                      </td>
-                      <td style={{ textAlign: 'center' }}>
-                        {pendingList.length > 0 ? (
-                          <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
-                            <span style={{
-                              display: 'inline-flex', alignItems: 'center', gap: 5,
-                              padding: '3px 9px', borderRadius: 20, fontSize: 12, fontWeight: 700,
-                              background: '#fee2e2', color: '#dc2626', border: '1px solid #fecaca'
-                            }}>
-                              <AlertTriangle size={12} /> {pendingList.length} Pending
-                            </span>
-                            <span style={{ fontSize: 11, fontWeight: 800, color: '#b91c1c' }}>
-                              ₹{pendingList.reduce((s, c) => s + (Number(c.challanAmount) || 0), 0).toLocaleString('en-IN')}
-                            </span>
-                          </div>
-                        ) : hasChallan ? (
-                          <span style={{
-                            display: 'inline-flex', alignItems: 'center', gap: 5,
-                            padding: '3px 9px', borderRadius: 20, fontSize: 12, fontWeight: 700,
-                            background: '#dcfce7', color: '#15803d', border: '1px solid #bbf7d0'
-                          }}>
-                            <CheckCircle2 size={12} /> All Paid ({carChallans.length})
-                          </span>
-                        ) : (
-                          <span style={{
-                            padding: '3px 9px', borderRadius: 20, fontSize: 12, fontWeight: 600,
-                            background: '#f1f5f9', color: '#64748b'
-                          }}>
-                            Clean / No Challan
-                          </span>
-                        )}
-                      </td>
-                      <td style={{ textAlign: 'center' }}>
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                          {/* Primary Action Button: Confirm & Open Form */}
-                          {canEdit && (
-                            <button
-                              type="button"
-                              onClick={() => handleActionClick(car)}
-                              className="btn btn-danger btn-sm"
-                              style={{
-                                display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700,
-                                background: '#dc2626', borderColor: '#dc2626', padding: '5px 11px',
-                                boxShadow: '0 2px 5px rgba(220, 38, 38, 0.2)'
-                              }}
-                              title="Record a new challan for this vehicle"
-                            >
-                              <Plus size={14} strokeWidth={2.5} /> Issue Challan
-                            </button>
-                          )}
-
-                          {/* View Past Challans History if any */}
-                          {hasChallan && (
-                            <button
-                              type="button"
-                              onClick={() => setViewCarHistory(car)}
-                              className="btn btn-outline btn-sm"
-                              style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 600, padding: '5px 9px' }}
-                              title="View all challans for this vehicle"
-                            >
-                              <Eye size={14} /> History ({carChallans.length})
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <ChallanDetailsTable
+              rows={pagedChallans}
+              showHistory={statusFilter === 'completed'}
+              canEdit={canEdit}
+              isAdmin={isAdmin}
+              sendingChallan={sendingChallan}
+              onSubmit={handleSubmitToPayment}
+              onPayment={openChallanPayment}
+              onEdit={handleEditChallan}
+              onDelete={handleDeleteChallan}
+            />
           )}
         </div>
 
@@ -539,12 +474,25 @@ const Challans = () => {
           currentPage={page}
           totalPages={totalPages}
           onPageChange={setPage}
-          totalItems={filteredCars.length}
+          totalItems={filteredChallans.length}
           itemsPerPage={ITEMS_PER_PAGE}
         />
       </div>
 
       {/* ─── 1. POPUP CONFIRMATION MODAL ─── */}
+      {submissionReview && (
+        <Modal isOpen={true} title={`Submit Challan — ${submissionReview.challanNo}`} size="md" onClose={() => { if (!sendingChallan) setSubmissionReview(null); }}>
+          <ChallanSubmissionForm challan={submissionReview} submitting={Boolean(sendingChallan)} onCancel={() => { if (!sendingChallan) setSubmissionReview(null); }} onSubmit={confirmSubmitToPayment} />
+        </Modal>
+      )}
+      <Modal isOpen={chooseVehicle} onClose={() => setChooseVehicle(false)} title="Issue Challan — Select Vehicle" size="sm">
+        <label className="form-label" htmlFor="challan-vehicle">Vehicle</label>
+        <select id="challan-vehicle" className="form-select" value={vehicleToIssue} onChange={event => setVehicleToIssue(event.target.value)}>
+          <option value="">Select vehicle...</option>
+          {cars.map(car => <option key={car.vehicleId} value={car.vehicleId}>{car.vehicleId} · {car.carName} · {car.registrationNo}</option>)}
+        </select>
+        <div className="modal-footer"><button type="button" className="btn btn-primary" disabled={!vehicleToIssue} onClick={() => { const car = cars.find(car => car.vehicleId === vehicleToIssue); setChooseVehicle(false); handleActionClick(car); }}>Continue</button></div>
+      </Modal>
       <Modal
         isOpen={!!confirmCar}
         onClose={() => setConfirmCar(null)}
@@ -657,11 +605,12 @@ const Challans = () => {
 
               {/* Challan Number */}
               <div className="form-group">
-                <label className="form-label">Challan / Notice No.</label>
+                <label className="form-label">Challan No.</label>
                 <input
                   type="text"
                   className="form-input"
-                  placeholder="e.g. DL1234567890"
+                  placeholder="CH-0001"
+                  readOnly={!editChallan}
                   value={formData.challanNo}
                   onChange={e => setFormData({ ...formData, challanNo: e.target.value })}
                 />
@@ -761,6 +710,7 @@ const Challans = () => {
                 <select
                   className="form-select"
                   value={formData.paymentStatus}
+                  disabled
                   onChange={e => setFormData({ ...formData, paymentStatus: e.target.value })}
                 >
                   <option value="Pending">Pending</option>
@@ -809,14 +759,20 @@ const Challans = () => {
 
             {/* Document Upload (Copy of Challan / Receipt) */}
             <div className="form-group">
-              <label className="form-label">Copy of Challan / Notice / Receipt</label>
+              <label className="form-label">Copy of Challan / Notice</label>
               <FileUpload
                 value={formData.documentUrl}
                 onChange={file => setFormData({ ...formData, documentUrl: file })}
-                label="Upload Challan Notice or Payment Receipt"
+                label="Upload Challan Notice"
                 accept="image/*,application/pdf"
               />
             </div>
+            {formData.paymentStatus === 'Paid' && (
+              <div className="form-group">
+                <label className="form-label">Payment Receipt / Copy</label>
+                <FileUpload value={formData.paymentReceipt} onChange={file => setFormData({ ...formData, paymentReceipt: file })} label="Upload Payment Receipt" accept="image/*,application/pdf" />
+              </div>
+            )}
 
             {/* Footer buttons */}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 10, paddingTop: 14, borderTop: '1px solid #e2e8f0' }}>
@@ -841,160 +797,7 @@ const Challans = () => {
         )}
       </Modal>
 
-      {/* ─── 3. VEHICLE CHALLAN HISTORY MODAL ─── */}
-      <Modal
-        isOpen={!!viewCarHistory}
-        onClose={() => setViewCarHistory(null)}
-        title={`Challan History — ${viewCarHistory?.carName} (${viewCarHistory?.registrationNo})`}
-        icon={AlertTriangle}
-        size="lg"
-      >
-        {viewCarHistory && (() => {
-          const list = challansByVehicle[viewCarHistory.vehicleId] || [];
-          return (
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-                <span style={{ fontSize: 13, color: '#64748b' }}>
-                  Total {list.length} Challan record{list.length !== 1 ? 's' : ''} found
-                </span>
-                {canEdit && (
-                  <button
-                    type="button"
-                    className="btn btn-danger btn-sm"
-                    style={{ background: '#dc2626', borderColor: '#dc2626', fontWeight: 700 }}
-                    onClick={() => {
-                      const car = viewCarHistory;
-                      setViewCarHistory(null);
-                      handleActionClick(car);
-                    }}
-                  >
-                    <Plus size={14} /> Add Another Challan
-                  </button>
-                )}
-              </div>
 
-              {list.length === 0 ? (
-                <EmptyState title="No Challans" message="This vehicle has a clean record with no challans." />
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  {list.map((ch, idx) => {
-                    const isPaid = ch.paymentStatus === 'Paid';
-                    return (
-                      <div
-                        key={ch.id || idx}
-                        style={{
-                          background: isPaid ? '#f0fdf4' : '#fef2f2',
-                          border: `1.5px solid ${isPaid ? '#bbf7d0' : '#fecaca'}`,
-                          borderRadius: 12,
-                          padding: 14,
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 8,
-                          position: 'relative'
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                          <div>
-                            <span style={{
-                              fontSize: 11, fontWeight: 800, fontFamily: 'monospace',
-                              background: isPaid ? '#dcfce7' : '#fee2e2',
-                              color: isPaid ? '#15803d' : '#b91c1c',
-                              padding: '2px 8px', borderRadius: 4
-                            }}>
-                              {ch.challanNo || `CHALLAN #${idx + 1}`}
-                            </span>
-                            <span style={{ marginLeft: 8, fontSize: 12, color: '#64748b' }}>
-                              Date: <strong>{formatDate(ch.dateOfChallan)}</strong>
-                            </span>
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <span style={{
-                              fontSize: 15, fontWeight: 900,
-                              color: isPaid ? '#15803d' : '#dc2626'
-                            }}>
-                              ₹{Number(ch.challanAmount || 0).toLocaleString('en-IN')}
-                            </span>
-                            <span style={{
-                              fontSize: 11, fontWeight: 700,
-                              padding: '3px 8px', borderRadius: 20,
-                              background: isPaid ? '#15803d' : '#dc2626',
-                              color: '#ffffff'
-                            }}>
-                              {ch.paymentStatus || 'Pending'}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div style={{ fontSize: 13, fontWeight: 700, color: '#1e293b' }}>
-                          Violation: <span style={{ color: '#0f172a' }}>{ch.reasonOfChallan}</span>
-                        </div>
-
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 6, fontSize: 12, color: '#475569' }}>
-                          <div>Driver: <strong>{ch.driverName || '—'}</strong></div>
-                          {ch.driverMobile && <div>Mobile: <strong>{ch.driverMobile}</strong></div>}
-                          {ch.location && <div>Authority: <strong>{ch.location}</strong></div>}
-                          {isPaid && ch.paymentDate && <div>Paid on: <strong>{formatDate(ch.paymentDate)}</strong></div>}
-                        </div>
-
-                        {ch.remarks && (
-                          <div style={{ fontSize: 11.5, color: '#64748b', fontStyle: 'italic' }}>
-                            Note: {ch.remarks}
-                          </div>
-                        )}
-
-                        {/* Card actions */}
-                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4, paddingTop: 8, borderTop: '1px dashed #cbd5e1' }}>
-                          {ch.documentUrl && (
-                            <button
-                              type="button"
-                              onClick={() => openDocument(ch.documentUrl, `Challan_${ch.challanNo}`)}
-                              className="btn btn-outline btn-xs"
-                              style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 700 }}
-                            >
-                              <FileText size={13} /> View Receipt / Notice
-                            </button>
-                          )}
-                          {canEdit && !isPaid && (
-                            <button
-                              type="button"
-                              onClick={() => handleMarkAsPaid(ch)}
-                              className="btn btn-success btn-xs"
-                              style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 700, background: '#059669', color: '#fff' }}
-                            >
-                              <CheckCircle2 size={13} /> Mark Paid
-                            </button>
-                          )}
-                          {isAdmin && (
-                            <button
-                              type="button"
-                              onClick={() => handleEditChallan(ch, viewCarHistory)}
-                              className="btn btn-ghost btn-xs"
-                              title="Edit Challan Details"
-                            >
-                              Edit
-                            </button>
-                          )}
-                          {canEdit && (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteChallan(ch.id)}
-                              className="btn btn-ghost btn-xs"
-                              style={{ color: '#ef4444' }}
-                              title="Delete Challan"
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          );
-        })()}
-      </Modal>
     </div>
   );
 };

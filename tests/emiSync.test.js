@@ -119,7 +119,10 @@ test('save → purchase refresh → EMI merge restores fields and next EMI date'
       context, identifier: file, initializeImportMeta: meta => { meta.env = {}; },
     });
     cache.set(file, module);
-    await module.link(async (specifier, parent) => {
+    return module;
+  }
+  const module = await load('src/store/dataStore.js');
+  await module.link(async (specifier, parent) => {
       if (specifier.startsWith('.')) {
         const target = path.resolve(path.dirname(parent.identifier), specifier);
         return load(path.extname(target) ? target : `${target}.js`);
@@ -128,10 +131,7 @@ test('save → purchase refresh → EMI merge restores fields and next EMI date'
       return new vm.SyntheticModule(Object.keys(actual), function () {
         for (const name of Object.keys(actual)) this.setExport(name, actual[name]);
       }, { context });
-    });
-    return module;
-  }
-  const module = await load('src/store/dataStore.js');
+  });
   await module.evaluate();
   const store = module.namespace;
   const original = { ...car, carName: 'Test', registrationNo: 'TEST-08', emiNo: 'EMI-0001', hypothecationBank: 'Test Bank', emiAmount: 10000, emiStartDate: '2099-12-02', lastEmiDate: '2102-12-02' };
