@@ -23,6 +23,7 @@ import DeliveryOfCar from './pages/DeliveryOfCar';
 import Payment from './pages/Payment';
 import UserManagement from './pages/UserManagement';
 import CarReport from './pages/CarReport';
+import WorkflowGuide from './components/shared/WorkflowGuide';
 
 import { initLiveSyncService } from './store/dataStore';
 
@@ -184,6 +185,16 @@ function AppRoutes() {
         }
       />
       <Route
+        path="/accident-claims/claim-amount-received"
+        element={
+          <ProtectedRoute pageKey={PAGE_KEYS.ACCIDENT_CLAIMS}>
+            <Layout>
+              <AccidentClaims defaultStage="received" />
+            </Layout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/vendor-offers"
         element={
           <ProtectedRoute pageKey={PAGE_KEYS.VENDOR_OFFERS}>
@@ -253,6 +264,10 @@ function AppRoutes() {
           </ProtectedRoute>
         }
       />
+
+      <Route path="/workflow-guide" element={
+        <ProtectedRoute><Layout><WorkflowGuide /></Layout></ProtectedRoute>
+      } />
 
       {/* Admin Only Route */}
       <Route

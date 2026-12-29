@@ -1,5 +1,6 @@
 // pages/Dashboard.jsx
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { createFirmNameResolver } from '../utils/firmNames';
 import { useNavigate } from 'react-router-dom';
 import {
   Car, Shield, AlertTriangle, Wrench, Store, CheckCircle,
@@ -9,7 +10,7 @@ import {
 } from 'lucide-react';
 import {
   getCars, getInsurance, getRepairs, getClaims,
-  getVendorOffers, getDeliveries, getPayments, syncAllFromSheets, onStoreUpdate, checkHasEmi
+  getVendorOffers, getDeliveries, getPayments, syncAllFromSheets, onStoreUpdate, hasEmiRecord
 } from '../store/dataStore';
 import { daysUntil, formatDate, calcEmiDetails } from '../utils/dateUtils';
 import Badge from '../components/ui/Badge';
@@ -72,6 +73,7 @@ const Dashboard = () => {
   }, []);
 
   const { cars, insurance, repairs, claims, vendorOffers, deliveries, payments } = data;
+  const getFirmName = useMemo(() => createFirmNameResolver(cars, repairs), [cars, repairs]);
 
   // ─── 1. Expected Delivery Date 2-Day Reminder Logic ─────────────────────────
   const deliveredRepairNos = new Set(
@@ -133,7 +135,7 @@ const Dashboard = () => {
   const paymentCompleted = payments.filter(p => p.paymentStatus === 'Payment Completed').length;
 
   // ─── 3. EMI Payment Reminders (Due in ≤ 7 Days or Overdue) ───────────────────
-  const emiDueAlerts = cars.filter(c => checkHasEmi(c)).map(c => {
+  const emiDueAlerts = cars.filter(c => hasEmiRecord(c)).map(c => {
     const emi = calcEmiDetails(c);
     return { car: c, emi };
   }).filter(item => item.emi && !item.emi.isCompleted && (item.emi.isDueSoon || item.emi.isOverdue));
@@ -320,7 +322,7 @@ const Dashboard = () => {
                       <span style={{ fontWeight: 700, color: '#0f172a', fontSize: 13.5 }}>{item.carName}</span>
                     </div>
                     <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-                      Garage: <strong>{item.garageName}</strong> | Exp Date: <strong>{item.expectedCompletionDate}</strong>
+                      Firm Name: <strong>{getFirmName(item)}</strong> | Garage: <strong>{item.garageName}</strong> | Exp Date: <strong>{item.expectedCompletionDate}</strong>
                     </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -361,6 +363,7 @@ const Dashboard = () => {
                   <div>
                     <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>{car.carName}</div>
                     <div style={{ fontSize: 12, color: '#64748b' }}>{car.vehicleId} · {car.registrationNo}</div>
+                    <div style={{ fontSize: 12, color: '#64748b' }}>Firm Name: {car.firmName || '—'}</div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     {!hasIns ? <Badge label="Not Available" variant="danger" /> :
@@ -408,7 +411,7 @@ const Dashboard = () => {
                       <span style={{ fontWeight: 700, color: '#0f172a', fontSize: 13.5 }}>{car.carName}</span>
                     </div>
                     <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-                      EMI: <strong>{emiAmountFormatted}</strong> | Bank: <strong>{car.hypothecationBank || '—'}</strong> | Due: <strong>{formatDate(emi.nextEmiDate)}</strong>
+                      Firm Name: <strong>{car.firmName || '—'}</strong> | EMI: <strong>{emiAmountFormatted}</strong> | Bank: <strong>{car.hypothecationBank || '—'}</strong> | Due: <strong>{formatDate(emi.nextEmiDate)}</strong>
                     </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

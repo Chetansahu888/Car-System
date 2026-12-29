@@ -1,15 +1,19 @@
 // pages/Payment.jsx
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useFirmName } from '../hooks/useFirmName';
 import {
   CreditCard, Search, Eye, X, ExternalLink, CheckCircle,
-  Clock, FileText, ArrowUpRight, Copy, Check, Lock, Edit2
+  Clock, FileText, ArrowUpRight, Copy, Check, Lock
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import {
-  getDeliveries, getRepairs, getPayments,
-  updatePaymentStatus, updatePayment, syncAllFromSheets, onStoreUpdate
+  getDeliveries, getRepairs, getPayments, getPaymentSourceData,
+  syncAllFromSheets, onStoreUpdate
 } from '../store/dataStore';
-import { formatDate } from '../utils/dateUtils';
+import { resolvePaymentDetails, assignVehiclePayNumbers } from '../utils/paymentDetails';
+import { openDocument } from '../utils/fileUtils';
+import PaymentSourceDetails from '../components/shared/PaymentSourceDetails';
+import { isEmiPayment, paymentReference, buildGooglePaymentFormUrl, getPaymentHistory } from '../utils/emiWorkflow';
 import { ITEMS_PER_PAGE } from '../constants';
 import { useAuth, PAGE_KEYS } from '../context/AuthContext';
 import ReadOnlyNotice from '../components/shared/ReadOnlyNotice';
@@ -19,119 +23,30 @@ import Pagination from '../components/ui/Pagination';
 import EmptyState from '../components/ui/EmptyState';
 import SpeedingCarLoader from '../components/ui/SpeedingCarLoader';
 
-const GOOGLE_PAYMENT_FORM_URL = 'https://docs.google.com/forms/d/e/1FAIpQLScn8tHEUldlOM_8DKpHUfHHiRImDVjkpkhhfduaZUIxpxlJrA/viewform';
-
-// Exact Google Form field entry mappings:
-// entry.1200639812: Unique no (Repair No)
-// entry.1091308719: Garage Name
-// entry.1486176123: Bill Amount
-const buildGoogleFormUrl = (item) => {
-  try {
-    const url = new URL(GOOGLE_PAYMENT_FORM_URL);
-    url.searchParams.set('usp', 'pp_url');
-    if (item?.repairNo) {
-      url.searchParams.set('entry.1200639812', item.repairNo);
-    }
-    if (item?.garageName && item.garageName !== '—') {
-      url.searchParams.set('entry.1091308719', item.garageName);
-    }
-    if (item?.billAmount) {
-      url.searchParams.set('entry.1486176123', item.billAmount);
-    }
-    return url.toString();
-  } catch {
-    return GOOGLE_PAYMENT_FORM_URL;
-  }
-};
-
-const EditPaymentModal = ({ payment, onClose, onSaved }) => {
-  const [billAmount, setBillAmount] = useState(payment?.billAmount || '');
-  const [paymentStatus, setPaymentStatus] = useState(payment?.paymentStatus || 'Payment Completed');
-  const [paymentDate, setPaymentDate] = useState(payment?.paymentDate || (payment?.paidAt ? payment.paidAt.split('T')[0] : ''));
-  const [notes, setNotes] = useState(payment?.notes || '');
-  const [submitting, setSubmitting] = useState(false);
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setSubmitting(true);
-    try {
-      await updatePayment(payment.repairNo, {
-        billAmount,
-        paymentStatus,
-        paymentDate,
-        notes,
-        paidAt: paymentStatus === 'Payment Completed' ? (paymentDate || new Date().toISOString()) : payment?.paidAt
-      });
-      toast.success(`Payment for ${payment.repairNo} updated successfully!`);
-      onSaved();
-    } catch (err) {
-      toast.error(err.message || 'Failed to update payment');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <form onSubmit={handleSubmit} style={{ position: 'relative' }}>
-      <div style={{ padding: 14, background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0', marginBottom: 16 }}>
-        <div style={{ fontWeight: 800, color: '#0f172a' }}>{payment.repairNo} — {payment.vehicleName}</div>
-        <div style={{ fontSize: 12.5, color: '#64748b', marginTop: 4 }}>Garage: {payment.garageName || '—'} · Vehicle ID: {payment.vehicleId || '—'}</div>
-      </div>
-      <div className="form-group" style={{ marginBottom: 14 }}>
-        <label className="form-label">Bill Amount (₹) <span className="required">*</span></label>
-        <input type="number" className="form-input" value={billAmount} onChange={e => setBillAmount(e.target.value)} required />
-      </div>
-      <div className="form-group" style={{ marginBottom: 14 }}>
-        <label className="form-label">Payment Status <span className="required">*</span></label>
-        <select className="form-select" value={paymentStatus} onChange={e => setPaymentStatus(e.target.value)}>
-          <option value="Payment Completed">Payment Completed</option>
-          <option value="Payment Pending">Payment Pending</option>
-        </select>
-      </div>
-      <div className="form-group" style={{ marginBottom: 14 }}>
-        <label className="form-label">Payment Date</label>
-        <input type="date" className="form-input" value={paymentDate} onChange={e => setPaymentDate(e.target.value)} />
-      </div>
-      <div className="form-group" style={{ marginBottom: 18 }}>
-        <label className="form-label">Notes / Remarks / UTR</label>
-        <textarea
-          className="form-textarea"
-          rows={3}
-          value={notes}
-          onChange={e => setNotes(e.target.value)}
-          placeholder="Enter remarks or payment details..."
-          style={{ resize: 'vertical' }}
-        />
-      </div>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, borderTop: '1px solid #f1f5f9', paddingTop: 14 }}>
-        <button type="button" className="btn btn-outline" onClick={onClose} disabled={submitting}>Cancel</button>
-        <button type="submit" className="btn btn-primary" disabled={submitting}>Save Changes</button>
-      </div>
-    </form>
-  );
-};
-
 const Payment = () => {
+  const getFirmName = useFirmName();
   const [activeTab, setActiveTab] = useState('pending'); // 'pending' | 'history'
   const [deliveries, setDeliveries] = useState([]);
   const [repairs, setRepairs] = useState([]);
   const [payments, setPayments] = useState([]);
+  const [sourceData, setSourceData] = useState({});
   const [initialLoading, setInitialLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [viewModalDelivery, setViewModalDelivery] = useState(null);
-  const [editModalPayment, setEditModalPayment] = useState(null);
 
   const load = useCallback(async (isInitial = false) => {
     if (isInitial) setInitialLoading(true);
-    const [d, r, p] = await Promise.all([
+    const [d, r, p, src] = await Promise.all([
       getDeliveries(),
       getRepairs(),
-      getPayments()
+      getPayments(),
+      getPaymentSourceData()
     ]);
     setDeliveries(d);
     setRepairs(r);
     setPayments(p);
+    setSourceData(src);
     if (isInitial) setInitialLoading(false);
     syncAllFromSheets(true);
   }, []);
@@ -150,11 +65,11 @@ const Payment = () => {
 
   // Completed payment repair numbers
   const completedPaymentRepairNos = new Set(
-    payments.filter(p => p.paymentStatus === 'Payment Completed' || p.paidAt).map(p => p.repairNo)
+    payments.filter(p => !isEmiPayment(p) && p.paymentStatus === 'Payment Completed').map(p => p.repairNo)
   );
 
   // Pending payments: Delivered but payment not completed
-  const pendingPayments = deliveredItems.filter(d => !completedPaymentRepairNos.has(d.repairNo)).map(d => {
+  const repairPendingPayments = deliveredItems.filter(d => !completedPaymentRepairNos.has(d.repairNo)).map(d => {
     const rep = repairs.find(r => r.repairNo === d.repairNo);
     return {
       ...d,
@@ -168,44 +83,61 @@ const Payment = () => {
     };
   });
 
+  const pendingPayments = [...repairPendingPayments, ...payments.filter(p => isEmiPayment(p) && p.paymentStatus !== 'Payment Completed')];
+
   // History payments
-  const historyPayments = payments.filter(p => p.paymentStatus === 'Payment Completed' || completedPaymentRepairNos.has(p.repairNo));
+  const historyPayments = getPaymentHistory(payments);
+
+  // Sequential VPAY-0001... across all payable items (pending + history), oldest first
+  const vehiclePayNumbers = useMemo(
+    () => assignVehiclePayNumbers([...payments, ...deliveredItems]),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [payments, deliveries]
+  );
+  const detailsOf = item => resolvePaymentDetails(item, { ...sourceData, vehiclePayNumbers });
+  const matches = (p, q) => {
+    if (!q) return true;
+    const d = detailsOf(p);
+    return [paymentReference(p), d.vehiclePayNo, d.uniqueNo, d.vehicleId, d.vehicleName, d.toPayment, getFirmName(p)]
+      .some(v => String(v || '').toLowerCase().includes(q));
+  };
 
   // Search filter
-  const currentList = activeTab === 'pending'
-    ? pendingPayments.filter(p => {
-        const q = search.toLowerCase();
-        return !q || p.repairNo?.toLowerCase().includes(q) || p.vehicleName?.toLowerCase().includes(q) || p.garageName?.toLowerCase().includes(q);
-      })
-    : historyPayments.filter(p => {
-        const q = search.toLowerCase();
-        return !q || p.repairNo?.toLowerCase().includes(q) || p.vehicleName?.toLowerCase().includes(q) || p.garageName?.toLowerCase().includes(q);
-      });
+  const currentList = (activeTab === 'pending' ? pendingPayments : historyPayments)
+    .filter(p => matches(p, search.toLowerCase()));
 
   const totalPages = Math.ceil(currentList.length / ITEMS_PER_PAGE) || 1;
   const pagedList = currentList.slice((page - 1) * ITEMS_PER_PAGE, page * ITEMS_PER_PAGE);
 
   const handlePaymentClick = (item) => {
-    const formUrl = buildGoogleFormUrl(item);
+    const d = detailsOf(item);
+    const firmName = getFirmName(item) || d.firmName || '';
+    // Opens the selected firm's own Google Payment Form, prefilled from this row
+    const formUrl = buildGooglePaymentFormUrl(item, { firmName, uniqueNo: d.uniqueNo, toPayment: d.toPayment, amount: d.billAmount });
+    if (!formUrl) {
+      toast.error(`No Google Payment Form is set up for firm "${firmName}".`);
+      return;
+    }
 
-    // Copy Repair No to clipboard for convenience
-    if (navigator.clipboard && item.repairNo) {
-      navigator.clipboard.writeText(item.repairNo).catch(() => {});
+    // Copy the Unique Number to clipboard for convenience
+    const uniqueNo = d.uniqueNo || paymentReference(item);
+    if (navigator.clipboard && uniqueNo) {
+      navigator.clipboard.writeText(uniqueNo).catch(() => {});
     }
 
     toast.success(
       <span>
-        Opening Google Payment Form...<br />
-        Unique No: <strong>{item.repairNo}</strong> | Garage: <strong>{item.garageName || '—'}</strong> | Bill: <strong>₹{item.billAmount || '0'}</strong>
+        Opening {firmName && firmName !== '—' ? `${firmName} ` : ''}Payment Form...<br />
+        Unique No: <strong>{uniqueNo}</strong> | Payment To: <strong>{d.toPayment || '—'}</strong> | Bill: <strong>₹{d.billAmount || '0'}</strong>
       </span>,
       { duration: 4500 }
     );
 
     // Open Google Form in new tab
-    window.open(formUrl, '_blank');
+    window.open(formUrl, '_blank', 'noopener,noreferrer');
   };
 
-  const { canEditPage, isAdmin } = useAuth();
+  const { canEditPage } = useAuth();
   const canEdit = canEditPage(PAGE_KEYS.PAYMENT);
 
   return (
@@ -216,7 +148,7 @@ const Payment = () => {
       <div className="page-header">
         <div>
           <h1 className="page-title">Payment</h1>
-          <p className="page-subtitle">Disburse payments for delivered vehicles via Google Payment Form</p>
+          <p className="page-subtitle">Process repair bills and completed EMI entries via Google Payment Form</p>
         </div>
       </div>
 
@@ -291,157 +223,96 @@ const Payment = () => {
             <EmptyState
               icon={CreditCard}
               title={activeTab === 'pending' ? 'No pending payments' : 'No payment history found'}
-              message={activeTab === 'pending' ? 'All delivered vehicles have their payments settled!' : 'No payment records match your search.'}
+              message={activeTab === 'pending' ? 'No repair bills or completed EMI entries are awaiting payment.' : 'No payment records match your search.'}
             />
-          ) : activeTab === 'pending' ? (
-            /* ─── TAB 1: PENDING PAYMENTS TABLE (Exact User Columns) ─── */
-            <table className="data-table" style={{ minWidth: 1200 }}>
+          ) : (
+            <table className="data-table" style={{ minWidth: 1300 }}>
               <thead>
                 <tr>
-                  <th>Repair No</th>
-                  <th>Garage Name</th>
-                  <th>Vehicle Name</th>
-                  <th>Date Of Vehicle Received Back</th>
-                  <th>K.M at The Time Of Repair</th>
-                  <th>Service Amount</th>
-                  <th>Bill Amount</th>
-                  <th>Bill Image</th>
+                  <th scope="col" style={{ whiteSpace: 'nowrap' }}>Vehicle Pay Number</th>
+                  <th style={{ whiteSpace: 'nowrap' }}>Unique Number</th>
+                  <th style={{ whiteSpace: 'nowrap' }}>Vehicle Id</th>
+                  <th style={{ whiteSpace: 'nowrap' }}>Firm Name</th>
+                  <th style={{ whiteSpace: 'nowrap' }}>To Payment</th>
+                  <th style={{ whiteSpace: 'nowrap' }}>Vehicle Name</th>
+                  <th style={{ whiteSpace: 'nowrap' }}>Bill Amount</th>
+                  <th style={{ whiteSpace: 'nowrap' }}>Bill Image</th>
+                  <th style={{ whiteSpace: 'nowrap', textAlign: 'center' }}>View Details</th>
                   <th style={{ textAlign: 'center' }}>Action</th>
                 </tr>
               </thead>
               <tbody>
                 {pagedList.map(item => {
-                  const billUrl = typeof item.billImage === 'object' ? item.billImage?.url : item.billImage;
+                  const d = detailsOf(item);
                   return (
                     <tr key={item.id || item.repairNo}>
                       <td>
-                        <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#059669', fontSize: 13 }}>
-                          {item.repairNo}
-                        </span>
+                        <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#0f172a', fontSize: 12.5, whiteSpace: 'nowrap' }}>{d.vehiclePayNo || "—"}</span>
                       </td>
                       <td>
-                        <span style={{ color: '#475569', fontWeight: 600, fontSize: 12.5 }}>
-                          {item.garageName || '—'}
-                        </span>
+                        <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#059669', fontSize: 13, whiteSpace: 'nowrap' }}>{d.uniqueNo || '—'}</span>
+                        <div style={{ fontSize: 11, color: '#64748b' }}>{d.type}</div>
                       </td>
                       <td>
-                        <div style={{ fontWeight: 700, color: '#0f172a' }}>{item.vehicleName || '—'}</div>
-                        {item.vehicleId && <div style={{ fontSize: 11, color: '#64748b', fontFamily: 'monospace' }}>{item.vehicleId}</div>}
+                        <span style={{ fontFamily: 'monospace', fontSize: 12.5, color: '#334155', whiteSpace: 'nowrap' }}>{d.vehicleId || '—'}</span>
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{getFirmName(item) || d.firmName || '—'}</td>
+                      <td>
+                        <span style={{ color: '#475569', fontWeight: 600, fontSize: 12.5 }}>{d.toPayment || '—'}</span>
+                      </td>
+                      <td style={{ fontWeight: 700, color: '#0f172a' }}>{d.vehicleName || '—'}</td>
+                      <td style={{ fontWeight: 800, color: '#0f172a', fontSize: 14, whiteSpace: 'nowrap' }}>
+                        {d.billAmount ? `₹${Number(d.billAmount).toLocaleString('en-IN')}` : '—'}
                       </td>
                       <td>
-                        {item.dateVehicleReceived ? (
-                          <span style={{ fontWeight: 700, color: '#059669', background: '#ecfdf5', border: '1px solid #a7f3d0', padding: '4px 8px', borderRadius: 8, fontSize: 12, whiteSpace: 'nowrap' }}>
-                            📅 {formatDate(item.dateVehicleReceived)}
-                          </span>
-                        ) : (
-                          <span style={{ color: '#94a3b8', fontSize: 12 }}>—</span>
-                        )}
-                      </td>
-                      <td>
-                        {item.kmAtTimeOfRepair ? (
-                          <span style={{ fontWeight: 600, color: '#334155', fontSize: 12.5 }}>
-                            {Number(item.kmAtTimeOfRepair).toLocaleString('en-IN')} km
-                          </span>
-                        ) : (
-                          <span style={{ color: '#94a3b8', fontSize: 12 }}>—</span>
-                        )}
-                      </td>
-                      <td style={{ fontWeight: 600, color: '#334155' }}>
-                        {item.serviceAmount ? `₹${Number(item.serviceAmount).toLocaleString('en-IN')}` : '—'}
-                      </td>
-                      <td style={{ fontWeight: 800, color: '#0f172a', fontSize: 14 }}>
-                        {item.billAmount ? `₹${Number(item.billAmount).toLocaleString('en-IN')}` : '—'}
-                      </td>
-                      <td>
-                        {billUrl ? (
-                          <a
-                            href={billUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                        {d.billImage ? (
+                          <button
+                            type="button"
+                            onClick={() => openDocument(d.billImage, d.uniqueNo || 'bill')}
                             className="btn btn-outline btn-xs"
-                            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 700 }}
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 700, whiteSpace: 'nowrap' }}
                           >
                             <Eye size={13} /> View Bill
-                          </a>
+                          </button>
                         ) : (
-                          <span style={{ color: '#94a3b8', fontSize: 12 }}>No bill</span>
+                          <span style={{ color: '#94a3b8', fontSize: 12, whiteSpace: 'nowrap' }}>No bill</span>
                         )}
                       </td>
                       <td style={{ textAlign: 'center' }}>
-                        {canEdit ? (
-                          <button
-                            type="button"
-                            onClick={() => handlePaymentClick(item)}
-                            className="btn btn-primary btn-sm"
-                            style={{
-                              fontWeight: 800,
-                              padding: '7px 16px',
-                              borderRadius: 8,
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 6,
-                              boxShadow: '0 3px 10px rgba(5,150,105,0.3)'
-                            }}
-                          >
-                            <CreditCard size={15} /> Payment <ArrowUpRight size={14} />
-                          </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-xs"
+                          onClick={() => setViewModalDelivery(item)}
+                          style={{ color: '#059669', background: '#ecfdf5', padding: '5px 10px', borderRadius: 8, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap' }}
+                        >
+                          <FileText size={14} /> View Details
+                        </button>
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        {activeTab === 'pending' ? (
+                          <>
+                            {canEdit ? (
+                              <button
+                                type="button"
+                                onClick={() => handlePaymentClick(item)}
+                                className="btn btn-primary btn-sm"
+                                style={{ fontWeight: 800, padding: '7px 16px', borderRadius: 8, display: 'inline-flex', alignItems: 'center', gap: 6, boxShadow: '0 3px 10px rgba(5,150,105,0.3)', whiteSpace: 'nowrap' }}
+                              >
+                                <CreditCard size={15} /> Payment <ArrowUpRight size={14} />
+                              </button>
+                            ) : (
+                              <span style={{ fontSize: 12, color: '#94a3b8', fontWeight: 600 }}>Payment Restricted</span>
+                            )}
+                          </>
                         ) : (
-                          <span style={{ fontSize: 12, color: '#94a3b8', fontWeight: 600 }}>Payment Restricted</span>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <Badge label={item.paymentStatus} variant="success" />
+                          </div>
                         )}
                       </td>
                     </tr>
                   );
                 })}
-              </tbody>
-            </table>
-          ) : (
-            /* ─── TAB 2: PAYMENT HISTORY TABLE ─── */
-            <table className="data-table" style={{ minWidth: 1000 }}>
-              <thead>
-                <tr>
-                  <th>Repair No</th>
-                  <th>Garage Name</th>
-                  <th>Vehicle Name</th>
-                  <th>Date Received Back</th>
-                  <th>Bill Amount</th>
-                  <th>Payment Status</th>
-                  <th>Paid At</th>
-                  <th style={{ textAlign: 'center' }}>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pagedList.map(item => (
-                  <tr key={item.id || item.repairNo}>
-                    <td><span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#059669' }}>{item.repairNo}</span></td>
-                    <td><span style={{ color: '#475569', fontWeight: 600, fontSize: 12.5 }}>{item.garageName || '—'}</span></td>
-                    <td style={{ fontWeight: 700, color: '#0f172a' }}>{item.vehicleName || '—'}</td>
-                    <td><span style={{ fontSize: 12.5, color: '#64748b' }}>{formatDate(item.dateVehicleReceived)}</span></td>
-                    <td style={{ fontWeight: 800, color: '#0f172a' }}>{item.billAmount ? `₹${Number(item.billAmount).toLocaleString('en-IN')}` : '—'}</td>
-                    <td><Badge label={item.paymentStatus} variant="success" /></td>
-                    <td style={{ fontSize: 12.5, color: '#64748b' }}>{formatDate(item.paidAt || item.timestamp)}</td>
-                    <td style={{ textAlign: 'center' }}>
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, justifyContent: 'center' }}>
-                        <button
-                          className="btn btn-ghost btn-xs"
-                          onClick={() => setViewModalDelivery(item)}
-                          style={{ color: '#059669', background: '#ecfdf5', padding: '5px 10px', borderRadius: 8, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                        >
-                          <Eye size={15} /> View
-                        </button>
-                        {isAdmin && (
-                          <button
-                            className="btn btn-ghost btn-xs"
-                            onClick={() => setEditModalPayment(item)}
-                            title="Edit Payment Details"
-                            style={{ color: '#0284c7', background: '#f0f9ff', padding: '5px 10px', borderRadius: 8, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                          >
-                            <Edit2 size={14} /> Edit
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
               </tbody>
             </table>
           )}
@@ -456,78 +327,24 @@ const Payment = () => {
         />
       </div>
 
-      {/* View Details Modal */}
+      {/* View Details Modal — full details from the source page (Repair / EMI / Insurance / ...) */}
       <Modal
         isOpen={!!viewModalDelivery}
         onClose={() => setViewModalDelivery(null)}
-        title={`Payment Details — ${viewModalDelivery?.repairNo}`}
+        title={viewModalDelivery ? `${detailsOf(viewModalDelivery).type} Details — ${detailsOf(viewModalDelivery).uniqueNo || paymentReference(viewModalDelivery)}` : ''}
         icon={CreditCard}
-        size="md"
+        size="lg"
       >
         {viewModalDelivery && (
           <div>
-            <div style={{
-              padding: '14px 18px', background: '#ecfdf5', borderRadius: 14,
-              border: '1.5px solid #a7f3d0', marginBottom: 18, display: 'flex',
-              alignItems: 'center', justifyContent: 'space-between'
-            }}>
-              <div>
-                <div style={{ fontSize: 11, fontWeight: 800, color: '#059669', textTransform: 'uppercase' }}>
-                  Payment Record
-                </div>
-                <div style={{ fontSize: 16, fontWeight: 800, color: '#0f172a', marginTop: 2 }}>
-                  <span style={{ color: '#059669', fontFamily: 'monospace' }}>{viewModalDelivery.repairNo}</span> — {viewModalDelivery.vehicleName}
-                </div>
-              </div>
-              <Badge label="Payment Done" variant="success" />
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
-              <div style={{ background: '#f8fafc', padding: 12, borderRadius: 10 }}>
-                <span style={{ fontSize: 11.5, color: '#64748b' }}>Garage Name:</span>
-                <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a' }}>{viewModalDelivery.garageName || '—'}</div>
-              </div>
-              <div style={{ background: '#f8fafc', padding: 12, borderRadius: 10 }}>
-                <span style={{ fontSize: 11.5, color: '#64748b' }}>Date Received:</span>
-                <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a' }}>{formatDate(viewModalDelivery.dateVehicleReceived)}</div>
-              </div>
-              <div style={{ background: '#f8fafc', padding: 12, borderRadius: 10 }}>
-                <span style={{ fontSize: 11.5, color: '#64748b' }}>Total Bill:</span>
-                <div style={{ fontSize: 14, fontWeight: 800, color: '#059669' }}>
-                  {viewModalDelivery.billAmount ? `₹${Number(viewModalDelivery.billAmount).toLocaleString('en-IN')}` : '—'}
-                </div>
-              </div>
-              <div style={{ background: '#f8fafc', padding: 12, borderRadius: 10 }}>
-                <span style={{ fontSize: 11.5, color: '#64748b' }}>KM Reading:</span>
-                <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a' }}>
-                  {viewModalDelivery.kmAtTimeOfRepair ? `${Number(viewModalDelivery.kmAtTimeOfRepair).toLocaleString('en-IN')} km` : '—'}
-                </div>
-              </div>
-            </div>
-
+            <PaymentSourceDetails payment={viewModalDelivery} details={detailsOf(viewModalDelivery)} />
             <div style={{ display: 'flex', justifyContent: 'flex-end', borderTop: '1px solid #f1f5f9', paddingTop: 14 }}>
-              <button className="btn btn-outline" onClick={() => setViewModalDelivery(null)}>Close</button>
+              <button type="button" className="btn btn-outline" onClick={() => setViewModalDelivery(null)}>Close</button>
             </div>
           </div>
         )}
       </Modal>
 
-      {/* Edit Payment Modal (Admin Only) */}
-      <Modal
-        isOpen={!!editModalPayment}
-        onClose={() => setEditModalPayment(null)}
-        title={`Edit Payment Details — ${editModalPayment?.repairNo}`}
-        icon={CreditCard}
-        size="md"
-      >
-        {editModalPayment && (
-          <EditPaymentModal
-            payment={editModalPayment}
-            onClose={() => setEditModalPayment(null)}
-            onSaved={() => { setEditModalPayment(null); load(); }}
-          />
-        )}
-      </Modal>
     </div>
   );
 };

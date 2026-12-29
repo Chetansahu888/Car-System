@@ -4,14 +4,14 @@ import {
   LayoutDashboard, Car, Shield, Wrench, AlertTriangle,
   Store, CheckCircle, Truck, CreditCard, FileWarning,
   ChevronLeft, ChevronRight, X, Users, Lock, Eye, Clock,
-  ChevronDown, FileSpreadsheet
+  ChevronDown, FileSpreadsheet, BookOpen
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import {
   getRepairs, getVendorOffers, getClaims, getDeliveries,
   getPayments, getCars, getChallans, getFastags, onStoreUpdate, checkHasEmi
 } from '../../store/dataStore';
-import { isStage1Completed, isStage2Completed, isStage3Completed } from '../../utils/claimWorkflow';
+import { isStage1Completed, isStage2Completed, isStage3Completed, isStage4Pending } from '../../utils/claimWorkflow';
 import { useAuth, PAGE_KEYS, ACCESS_LEVELS } from '../../context/AuthContext';
 
 const NAV_GROUPS = [
@@ -44,6 +44,7 @@ const NAV_GROUPS = [
           { to: '/accident-claims/claim-of-accident', label: 'Claim of Accident', stage: 'incident', badgeKey: 'claimsIncident' },
           { to: '/accident-claims/process-of-claim', label: 'Process of Claim', stage: 'process', badgeKey: 'claimsProcess' },
           { to: '/accident-claims/claim-settlement', label: 'Claim Settlement', stage: 'settlement', badgeKey: 'claimsSettled' },
+          { to: '/accident-claims/claim-amount-received', label: 'Claim Amount Received', stage: 'received', badgeKey: 'claimsReceived' },
         ]
       },
     ],
@@ -75,9 +76,7 @@ const Sidebar = ({ collapsed, setCollapsed, mobileOpen, setMobileOpen }) => {
   const location = useLocation();
   const { currentUser, hasPageAccess, getPageAccessLevel } = useAuth();
   const [counts, setCounts] = useState({});
-  const [openBranches, setOpenBranches] = useState(() => ({
-    '/accident-claims': true
-  }));
+  const [openBranches, setOpenBranches] = useState({});
 
   const toggleBranch = (path, e) => {
     if (e) {
@@ -90,14 +89,11 @@ const Sidebar = ({ collapsed, setCollapsed, mobileOpen, setMobileOpen }) => {
     }));
   };
 
-  const handleParentClick = (item, e) => {
+  const handleParentClick = (item) => {
     if (item.children && item.children.length > 0) {
-      if (location.pathname.startsWith(item.to) && openBranches[item.to]) {
-        e.preventDefault();
-        setOpenBranches(prev => ({ ...prev, [item.to]: false }));
-        return;
-      }
-      setOpenBranches(prev => ({ ...prev, [item.to]: true }));
+      if (collapsed) setCollapsed(false);
+      toggleBranch(item.to);
+      return;
     }
     setMobileOpen(false);
   };
@@ -120,7 +116,8 @@ const Sidebar = ({ collapsed, setCollapsed, mobileOpen, setMobileOpen }) => {
         const incidentPending = claims.filter(c => !isStage1Completed(c)).length;
         const processPending = claims.filter(c => isStage1Completed(c) && !isStage2Completed(c)).length;
         const settlementPending = claims.filter(c => isStage2Completed(c) && !isStage3Completed(c)).length;
-        const totalPendingClaims = incidentPending + processPending + settlementPending;
+        const receivedPending = claims.filter(c => isStage4Pending(c)).length;
+        const totalPendingClaims = incidentPending + processPending + settlementPending + receivedPending;
 
         setCounts({
           repairs: repairs.filter(r => r.repairStatus !== 'Payment Completed').length,
@@ -129,6 +126,7 @@ const Sidebar = ({ collapsed, setCollapsed, mobileOpen, setMobileOpen }) => {
           claimsIncident: incidentPending > 0 ? incidentPending : undefined,
           claimsProcess: processPending > 0 ? processPending : undefined,
           claimsSettled: settlementPending > 0 ? settlementPending : undefined,
+          claimsReceived: receivedPending > 0 ? receivedPending : undefined,
           approvals: offers.filter(o => o.approvalStatus === 'Pending').length,
           deliveries: deliveries.filter(d => d.deliveryStatus === 'Delivery Pending').length,
           payments: payments.filter(p => p.paymentStatus === 'Payment Pending').length,
@@ -257,19 +255,23 @@ const Sidebar = ({ collapsed, setCollapsed, mobileOpen, setMobileOpen }) => {
                 const isViewOnly = accessLevel === ACCESS_LEVELS.VIEW && !isAdmin;
                 const hasChildren = Boolean(children && children.length > 0);
                 const isBranchOpen = Boolean(openBranches[to]);
+                const ItemComponent = hasChildren ? 'button' : NavLink;
 
                 return (
                   <div key={to} className="tooltip-wrap" style={{ display: 'flex', flexDirection: 'column' }}>
-                    <NavLink
-                      to={to}
-                      end={!hasChildren}
-                      className={({ isActive: routerActive }) => `nav-item ${isActive || routerActive ? 'active' : ''}`}
-                      onClick={(e) => handleParentClick(item, e)}
+                    <ItemComponent
+                      {...(hasChildren ? {
+                        type: 'button',
+                        'aria-expanded': !collapsed && isBranchOpen,
+                        'aria-controls': `nav-branch-${pageKey}`,
+                      } : { to, end: true })}
+                      className={`nav-item ${isActive ? 'active' : ''}`}
+                      onClick={() => handleParentClick(item)}
                     >
                       <div className="nav-item-content">
                         <Icon size={18} className="icon" strokeWidth={isActive ? 2.3 : 1.8} />
                         {!collapsed && (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <div className="nav-item-label">
                             <span>{label}</span>
                             {isViewOnly && (
                               <span style={{
@@ -287,16 +289,13 @@ const Sidebar = ({ collapsed, setCollapsed, mobileOpen, setMobileOpen }) => {
                         )}
                       </div>
                       {!collapsed && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <div className="nav-item-actions">
                           {count !== undefined && count > 0 && (
                             <span className="nav-badge-pill">{count}</span>
                           )}
                           {hasChildren && (
-                            <button
-                              type="button"
-                              onClick={(e) => toggleBranch(to, e)}
+                            <span
                               className="nav-chevron-btn"
-                              title={isBranchOpen ? "Hide branch" : "Show branch"}
                               style={{
                                 background: 'transparent',
                                 border: 'none',
@@ -314,16 +313,16 @@ const Sidebar = ({ collapsed, setCollapsed, mobileOpen, setMobileOpen }) => {
                                   transform: isBranchOpen ? 'rotate(180deg)' : 'rotate(0deg)'
                                 }}
                               />
-                            </button>
+                            </span>
                           )}
                         </div>
                       )}
-                    </NavLink>
+                    </ItemComponent>
                     {collapsed && <div className="tooltip">{label} {isViewOnly ? '(View Only)' : ''}</div>}
 
                     {/* Collapsible Branches */}
                     {!collapsed && hasChildren && isBranchOpen && (
-                      <div className="nav-branch-list">
+                      <div className="nav-branch-list" id={`nav-branch-${pageKey}`}>
                         {children.map(subItem => {
                           const isSubActive = location.pathname === subItem.to;
                           const subCount = counts[subItem.badgeKey];
@@ -351,6 +350,16 @@ const Sidebar = ({ collapsed, setCollapsed, mobileOpen, setMobileOpen }) => {
               })}
             </div>
           ))}
+
+          <div className="tooltip-wrap" style={{ marginTop: 12 }}>
+            <NavLink to="/workflow-guide" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+              onClick={() => setMobileOpen(false)}>
+              <div className="nav-item-content"><BookOpen size={18} className="icon" />
+                {!collapsed && <span>काम कैसे करें? / Workflow</span>}
+              </div>
+            </NavLink>
+            {collapsed && <div className="tooltip">काम कैसे करें? / Workflow Guide</div>}
+          </div>
 
           {/* Admin Exclusive User Management Menu */}
           {isAdmin && (

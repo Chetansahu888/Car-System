@@ -1,5 +1,6 @@
 // pages/DeliveryOfCar.jsx
 import { useState, useEffect, useCallback } from 'react';
+import { useFirmName } from '../hooks/useFirmName';
 import {
   Truck, Search, Eye, CheckCircle, X, ShieldCheck,
   Calendar, Wrench, FileText, AlertCircle, Plus, UploadCloud, Lock, Edit2
@@ -321,6 +322,7 @@ const ViewDeliveryModal = ({ delivery, onClose }) => {
 
 // ─── MAIN DELIVERY OF CAR COMPONENT ──────────────────────────────────────────
 const DeliveryOfCar = () => {
+  const getFirmName = useFirmName();
   const [activeTab, setActiveTab] = useState('pending'); // 'pending' | 'history'
   const [repairs, setRepairs] = useState([]);
   const [vendorOffers, setVendorOffers] = useState([]);
@@ -491,6 +493,7 @@ const DeliveryOfCar = () => {
             <table className="data-table">
               <thead>
                 <tr>
+                  <th scope="col" style={{ whiteSpace: 'nowrap' }}>Firm Name</th>
                   <th>Repair No.</th>
                   <th>Vehicle ID</th>
                   <th>Planned Date</th>
@@ -504,6 +507,7 @@ const DeliveryOfCar = () => {
               <tbody>
                 {pagedList.map(repair => (
                   <tr key={repair.id || repair.repairNo}>
+                    <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{getFirmName(repair)}</td>
                     <td><span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#059669' }}>{repair.repairNo}</span></td>
                     <td><span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#0f172a', background: '#f1f5f9', padding: '3px 8px', borderRadius: 6, fontSize: 12 }}>{repair.vehicleId || '—'}</span></td>
                     <td>
@@ -549,6 +553,7 @@ const DeliveryOfCar = () => {
             <table className="data-table" style={{ minWidth: 1600 }}>
               <thead>
                 <tr>
+                  <th scope="col" style={{ whiteSpace: 'nowrap' }}>Firm Name</th>
                   <th>Repair No</th>
                   <th>Garage Name</th>
                   <th>Vehicle Name</th>
@@ -569,6 +574,7 @@ const DeliveryOfCar = () => {
                   const billUrl = typeof del.billImage === 'object' ? del.billImage?.url : del.billImage;
                   return (
                     <tr key={del.id || del.repairNo}>
+                      <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{getFirmName(del)}</td>
                       <td><span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#059669' }}>{del.repairNo}</span></td>
                       <td><span style={{ color: '#475569', fontWeight: 600, fontSize: 12.5 }}>{del.garageName || '—'}</span></td>
                       <td>

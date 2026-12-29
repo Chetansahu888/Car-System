@@ -1,9 +1,10 @@
 // pages/AccidentClaims.jsx
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useFirmName } from '../hooks/useFirmName';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { AlertTriangle, Search, Eye, Edit2, Trash2, X, Wrench, Shield, FileText, User, CheckCircle, Lock, Clock, CheckCircle2, FileCheck, ChevronRight, Layers } from 'lucide-react';
+import { AlertTriangle, Search, Eye, Edit2, Trash2, X, Wrench, Shield, FileText, User, CheckCircle, Lock, Clock, CheckCircle2, FileCheck, ChevronRight, Layers, BanknoteArrowDown } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { getClaims, addClaim, updateClaim, processAccidentClaim, deleteClaim, getRepairs, getCars, getInsurance, onStoreUpdate, syncAllFromSheets, syncPendingRepairClaims } from '../store/dataStore';
+import { getClaims, addClaim, updateClaim, processAccidentClaim, deleteClaim, getRepairs, getCars, getInsurance, getDeliveries, onStoreUpdate, syncAllFromSheets, syncPendingRepairClaims } from '../store/dataStore';
 import LoadingOverlay from '../components/ui/LoadingOverlay';
 import { generateClaimNo, generateId } from '../utils/idGenerator';
 import { formatDate, today, toInputDate, calculateExpectedSettlementDate, getClaimTATDays } from '../utils/dateUtils';
@@ -20,7 +21,7 @@ import FileUpload from '../components/ui/FileUpload';
 import SpeedingCarLoader from '../components/ui/SpeedingCarLoader';
 import { openDocument } from '../utils/fileUtils';
 import { uploadFileToDrive } from '../api/googleSheetsClient';
-import { isStage1Completed, isStage2Completed, isStage3Completed, getClaimCurrentStage } from '../utils/claimWorkflow';
+import { isStage1Completed, isStage2Completed, isStage3Completed, isStage4Completed, isStage4Pending, isClaimRejected, isCashlessClaim, getClaimCurrentStage } from '../utils/claimWorkflow';
 
 const EMPTY_CLAIM = {
   repairNo: '', vehicleId: '', vehicleName: '', registrationNo: '',
@@ -320,8 +321,12 @@ const ClaimForm = ({ claim, claims, repairs, onClose, onSaved, preselectedRepair
 };
 
 // ─── ACTION PROCESS FORM MODAL (For 3-Stage Workflow) ───────────────────────────
-const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], onClose, onSaved }) => {
+const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], deliveries = [], onClose, onSaved }) => {
   const matchedRepair = repairs?.find(r => r.repairNo === claim.repairNo);
+  const matchedDelivery = deliveries?.find(d => d.repairNo && d.repairNo === claim.repairNo);
+  const repairBillAmount = matchedDelivery?.billAmount || matchedRepair?.billAmount || '';
+  const garageName = matchedDelivery?.garageName || matchedRepair?.garageName || matchedRepair?.garage || '';
+  const cashless = isCashlessClaim(claim);
   const matchedCar = cars?.find(c => 
     (claim.vehicleId && c.vehicleId === claim.vehicleId) || 
     (matchedRepair?.vehicleId && c.vehicleId === matchedRepair.vehicleId) || 
@@ -352,8 +357,14 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], onClose
   const effectiveStage = targetStage || (
     !isStage1Completed(claim) ? 'incident' :
     !isStage2Completed(claim) ? 'process' :
-    'settlement'
+    !isStage3Completed(claim) ? 'settlement' :
+    'received'
   );
+  // Stage 4 payout mode defaults from the claim mode chosen in Claim of Accident
+  const defaultPayoutMode = cashless ? 'Direct to Network Garage (Cashless)' : 'Bank Transfer (NEFT/RTGS)';
+  const initialPayoutMode = (!cashless && claim.settlementPaymentMode === 'Direct to Network Garage (Cashless)')
+    ? defaultPayoutMode
+    : (claim.settlementPaymentMode || defaultPayoutMode);
 
   const [form, setForm] = useState({
     // Incident Details
@@ -388,8 +399,14 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], onClose
     claimApprovedAmount: claim.claimApprovedAmount || claim.estimatedClaimAmount || '',
     claimRejectedReason: claim.claimRejectedReason || '',
     claimSettlementDate: claim.claimSettlementDate || (effectiveStage === 'settlement' ? today() : ''),
-    settlementPaymentMode: claim.settlementPaymentMode || 'Direct to Network Garage (Cashless)',
+    settlementPaymentMode: initialPayoutMode,
     settlementRefNo: claim.settlementRefNo || '',
+    // Stage 4: Claim Amount Received
+    claimReceivedDate: claim.claimReceivedDate || (effectiveStage === 'received' ? today() : ''),
+    claimReceivedAmount: claim.claimReceivedAmount || (effectiveStage === 'received' ? (claim.claimApprovedAmount || '') : ''),
+    deductionReason: claim.deductionReason || '',
+    receivedAccount: claim.receivedAccount || (cashless ? garageName : ''),
+    claimReceiptRemarks: claim.claimReceiptRemarks || '',
     surveyRemarks: claim.surveyRemarks || claim.surveyAssessmentRemarks || claim.remarks || '',
     settlementRemarks: claim.settlementRemarks || '',
     remarks: claim.remarks || '',
@@ -403,6 +420,20 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], onClose
 
   const [saving, setSaving] = useState(false);
   const set = (field, val) => setForm(f => ({ ...f, [field]: val }));
+
+  // Stage 4 amounts: deduction = approved − received; company share (cashless) = repair bill − insurer paid
+  const receiptCalc = (() => {
+    const approved = Number(form.claimApprovedAmount || claim.claimApprovedAmount || 0);
+    const received = Number(form.claimReceivedAmount || 0);
+    const bill = Number(repairBillAmount || 0);
+    return {
+      approved,
+      received,
+      bill,
+      deduction: approved > 0 && received > 0 ? Math.max(0, approved - received) : '',
+      companyShare: bill > 0 && received > 0 ? Math.max(0, bill - received) : '',
+    };
+  })();
 
   useEffect(() => {
     const fetchInsuranceDetails = async () => {
@@ -443,6 +474,16 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], onClose
     if (effectiveStage === 'settlement' && form.claimStatus === 'Rejected' && !form.claimRejectedReason?.trim()) {
       toast.error('Please enter Rejection Reason');
       return;
+    }
+    if (effectiveStage === 'received') {
+      if (!form.claimReceivedDate) {
+        toast.error(cashless ? 'Enter the date insurance paid the garage' : 'Enter the date the claim amount was received');
+        return;
+      }
+      if (!(Number(form.claimReceivedAmount) > 0)) {
+        toast.error('Enter the claim amount received');
+        return;
+      }
     }
     setSaving(true);
     try {
@@ -498,10 +539,20 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], onClose
         processedForm.settlementPaymentMode = form.settlementPaymentMode || 'Direct to Network Garage (Cashless)';
         processedForm.settlementRefNo = form.settlementRefNo || '';
         processedForm.settlementRemarks = form.settlementRemarks || '';
-        processedForm.claimFinalStatus = form.claimStatus || 'Settled (Approved & Paid)';
+        processedForm.claimFinalStatus = form.claimStatus || 'Settled';
         if (!processedForm.claimStatus || processedForm.claimStatus !== 'Rejected') {
           processedForm.claimStatus = 'Settled';
         }
+      } else if (effectiveStage === 'received') {
+        processedForm.stage1Completed = true;
+        processedForm.stage2Completed = true;
+        processedForm.stage3Completed = true;
+        processedForm.stage4Completed = true;
+        processedForm.stage4CompletedAt = today();
+        processedForm.claimDeductionAmount = receiptCalc.deduction;
+        processedForm.companyShareAmount = receiptCalc.companyShare;
+        processedForm.claimReceiptStatus = cashless ? 'Paid to Garage by Insurer' : 'Received in Company Account';
+        processedForm.claimFinalStatus = 'Settled (Approved & Paid)';
       }
 
       await processAccidentClaim(claim.claimNo, processedForm);
@@ -510,11 +561,15 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], onClose
         toast.success(`Claim ${claim.claimNo} completed in Claim of Accident! Moved to Process of Claim Pending.`);
       } else if (effectiveStage === 'process') {
         toast.success(`Process of Claim completed for ${claim.claimNo}! Moved to Claim Settlement Pending.`);
+      } else if (effectiveStage === 'settlement') {
+        toast.success(form.claimStatus === 'Rejected'
+          ? `Claim ${claim.claimNo} marked as rejected and closed.`
+          : `Claim ${claim.claimNo} approved! Moved to Claim Amount Received Pending.`);
       } else {
-        toast.success(`Claim ${claim.claimNo} successfully settled and closed!`);
+        toast.success(`Claim amount for ${claim.claimNo} recorded. Claim closed!`);
       }
 
-      onSaved(effectiveStage);
+      onSaved(effectiveStage, form.claimStatus);
     } catch (err) {
       toast.error(err.message || 'Failed to update claim');
     } finally {
@@ -536,13 +591,14 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], onClose
           { key: 'incident', num: '1', title: 'Claim of Accident', done: isStage1Completed(claim), active: effectiveStage === 'incident' },
           { key: 'process', num: '2', title: 'Process of Claim', done: isStage2Completed(claim), active: effectiveStage === 'process' },
           { key: 'settlement', num: '3', title: 'Claim Settlement', done: isStage3Completed(claim), active: effectiveStage === 'settlement' },
+          { key: 'received', num: '4', title: 'Amount Received', done: isStage4Completed(claim), active: effectiveStage === 'received' },
         ].map((step, idx) => (
           <div key={step.key} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <div style={{
               width: 24, height: 24, borderRadius: '50%',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               fontSize: 12, fontWeight: 800,
-              background: step.done ? '#059669' : step.active ? (effectiveStage === 'incident' ? '#ea580c' : effectiveStage === 'process' ? '#0284c7' : '#059669') : '#e2e8f0',
+              background: step.done ? '#059669' : step.active ? (effectiveStage === 'incident' ? '#ea580c' : effectiveStage === 'process' ? '#0284c7' : effectiveStage === 'received' ? '#7c3aed' : '#059669') : '#e2e8f0',
               color: step.done || step.active ? '#ffffff' : '#64748b'
             }}>
               {step.done ? '✓' : step.num}
@@ -550,11 +606,11 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], onClose
             <span style={{
               fontSize: 12.5,
               fontWeight: step.active ? 800 : step.done ? 600 : 500,
-              color: step.active ? (effectiveStage === 'incident' ? '#ea580c' : effectiveStage === 'process' ? '#0284c7' : '#059669') : step.done ? '#059669' : '#64748b'
+              color: step.active ? (effectiveStage === 'incident' ? '#ea580c' : effectiveStage === 'process' ? '#0284c7' : effectiveStage === 'received' ? '#7c3aed' : '#059669') : step.done ? '#059669' : '#64748b'
             }}>
               {step.title}
             </span>
-            {idx < 2 && <span style={{ color: '#cbd5e1', margin: '0 4px' }}>→</span>}
+            {idx < 3 && <span style={{ color: '#cbd5e1', margin: '0 4px' }}>→</span>}
           </div>
         ))}
       </div>
@@ -562,17 +618,17 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], onClose
       {/* Claim Summary Card */}
       <div style={{
         padding: '12px 16px',
-        background: effectiveStage === 'incident' ? '#fff7ed' : effectiveStage === 'process' ? '#f0f9ff' : '#ecfdf5',
+        background: effectiveStage === 'incident' ? '#fff7ed' : effectiveStage === 'process' ? '#f0f9ff' : effectiveStage === 'received' ? '#f5f3ff' : '#ecfdf5',
         borderRadius: 12,
-        border: effectiveStage === 'incident' ? '1.5px solid #fed7aa' : effectiveStage === 'process' ? '1.5px solid #bae6fd' : '1.5px solid #a7f3d0',
+        border: effectiveStage === 'incident' ? '1.5px solid #fed7aa' : effectiveStage === 'process' ? '1.5px solid #bae6fd' : effectiveStage === 'received' ? '1.5px solid #ddd6fe' : '1.5px solid #a7f3d0',
         marginBottom: 18, display: 'flex', alignItems: 'center', justifyContent: 'space-between'
       }}>
         <div>
           <div style={{
             fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.5,
-            color: effectiveStage === 'incident' ? '#c2410c' : effectiveStage === 'process' ? '#0369a1' : '#047857'
+            color: effectiveStage === 'incident' ? '#c2410c' : effectiveStage === 'process' ? '#0369a1' : effectiveStage === 'received' ? '#6d28d9' : '#047857'
           }}>
-            {effectiveStage === 'incident' ? 'Step 1: Claim of Accident Verification & Intimation' : effectiveStage === 'process' ? 'Step 2: Process of Claim & Surveyor Inspection' : 'Step 3: Final Claim Settlement & Payout'}
+            {effectiveStage === 'incident' ? 'Step 1: Claim of Accident Verification & Intimation' : effectiveStage === 'process' ? 'Step 2: Process of Claim & Surveyor Inspection' : effectiveStage === 'received' ? `Step 4: Claim Amount Received (${cashless ? 'Cashless' : 'Reimbursement'})` : 'Step 3: Final Claim Settlement & Approval'}
           </div>
           <div style={{ fontSize: 15, fontWeight: 800, color: '#0f172a', marginTop: 2 }}>
             <span style={{ color: '#ea580c', fontFamily: 'monospace' }}>{claim.claimNo}</span> — {claim.vehicleName}
@@ -908,7 +964,7 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], onClose
         <>
           <div className="form-section-header">
             <div className="form-section-icon"><CheckCircle2 size={17} strokeWidth={2.2} /></div>
-            <div className="form-section-title">1. Final Settlement & Payout Details</div>
+            <div className="form-section-title">1. Final Settlement & Approval</div>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 16 }}>
             <div className="form-group">
@@ -930,7 +986,7 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], onClose
               />
             </div>
             <div className="form-group">
-              <label className="form-label">Actual Settlement Date <span className="required">*</span></label>
+              <label className="form-label">Claim Approval / Settlement Date <span className="required">*</span></label>
               <input
                 type="date"
                 className="form-input"
@@ -942,7 +998,7 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], onClose
             <div className="form-group">
               <label className="form-label">Claim Final Status <span className="required">*</span></label>
               <select className="form-select" value={form.claimStatus} onChange={e => set('claimStatus', e.target.value)} style={{ fontWeight: 800 }}>
-                <option value="Settled">Settled (Approved & Paid)</option>
+                <option value="Settled">Settled (Approved)</option>
                 <option value="Rejected">Rejected</option>
               </select>
             </div>
@@ -950,6 +1006,82 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], onClose
               <div className="form-group" style={{ gridColumn: '1/-1' }}>
                 <label className="form-label">Rejection Reason <span className="required">*</span></label>
                 <textarea className="form-textarea" rows={2} value={form.claimRejectedReason} onChange={e => set('claimRejectedReason', e.target.value)} placeholder="Reason for claim rejection..." required style={{ resize: 'vertical' }} />
+              </div>
+            )}
+            <div className="form-group" style={{ gridColumn: '1/-1' }}>
+              <label className="form-label">Settlement Closure Remarks</label>
+              <textarea className="form-textarea" rows={2} value={form.settlementRemarks} onChange={e => set('settlementRemarks', e.target.value)} placeholder="Approval notes from insurer..." style={{ resize: 'vertical' }} />
+            </div>
+            {form.claimStatus !== 'Rejected' && (
+              <div style={{ gridColumn: '1/-1', fontSize: 12.5, color: '#6d28d9', background: '#f5f3ff', border: '1px solid #ddd6fe', borderRadius: 8, padding: '8px 12px' }}>
+                After approval this claim moves to <strong>Step 4: Claim Amount Received</strong>, where you record when and how much money was paid.
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* STAGE 4 FIELDS: CLAIM AMOUNT RECEIVED (Cashless / Reimbursement from Claim of Accident) */}
+      {effectiveStage === 'received' && (
+        <>
+          <div style={{
+            display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, marginBottom: 16
+          }}>
+            {[
+              ['Claim Mode', cashless ? '⚡ Cashless (Network Garage)' : '💰 Reimbursement'],
+              ['Approved Amount', receiptCalc.approved ? `₹${receiptCalc.approved.toLocaleString('en-IN')}` : '—'],
+              ['Approved On', formatDate(claim.claimSettlementDate) || '—'],
+              ['Repair Bill', receiptCalc.bill ? `₹${receiptCalc.bill.toLocaleString('en-IN')}` : '—'],
+            ].map(([l, v]) => (
+              <div key={l} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '8px 12px' }}>
+                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>{l}</div>
+                <div style={{ fontSize: 13.5, fontWeight: 800, color: '#0f172a', marginTop: 2 }}>{v}</div>
+              </div>
+            ))}
+          </div>
+
+          <div className="form-section-header">
+            <div className="form-section-icon"><BanknoteArrowDown size={17} strokeWidth={2.2} /></div>
+            <div className="form-section-title">
+              {cashless ? '1. Insurer Payment to Garage (Cashless)' : '1. Claim Amount Received in Company Account (Reimbursement)'}
+            </div>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 16 }}>
+            <div className="form-group">
+              <label className="form-label">
+                {cashless ? 'Insurer Paid Garage On' : 'Claim Amount Received Date'} <span className="required">*</span>
+              </label>
+              <input type="date" className="form-input" value={toInputDate(form.claimReceivedDate) || form.claimReceivedDate} onChange={e => set('claimReceivedDate', e.target.value)} required />
+            </div>
+            <div className="form-group">
+              <label className="form-label">
+                {cashless ? 'Amount Paid by Insurer to Garage (₹)' : 'Amount Received (₹)'} <span className="required">*</span>
+              </label>
+              <input type="number" min="0" step="0.01" className="form-input" value={form.claimReceivedAmount} onChange={e => set('claimReceivedAmount', e.target.value)}
+                placeholder="₹ Amount" style={{ borderColor: '#7c3aed', background: '#f5f3ff', fontWeight: 800, fontSize: 15 }} required />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Deduction (Approved − Received)</label>
+              <div style={{ padding: '9px 12px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', fontWeight: 800, color: receiptCalc.deduction > 0 ? '#dc2626' : '#475569' }}>
+                {receiptCalc.deduction !== '' ? `₹${Number(receiptCalc.deduction).toLocaleString('en-IN')}` : '—'}
+              </div>
+            </div>
+            <div className="form-group">
+              <label className="form-label">Deduction Reason</label>
+              <input className="form-input" value={form.deductionReason} onChange={e => set('deductionReason', e.target.value)} placeholder="Depreciation / Compulsory excess / Salvage..." />
+            </div>
+            {cashless && (
+              <div className="form-group">
+                <label className="form-label">Paid To (Garage)</label>
+                <input className="form-input" value={form.receivedAccount} onChange={e => set('receivedAccount', e.target.value)} placeholder="Network garage name" />
+              </div>
+            )}
+            {cashless && (
+              <div className="form-group">
+                <label className="form-label">Company Share to Pay Garage (Bill − Insurer Paid)</label>
+                <div style={{ padding: '9px 12px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', fontWeight: 800, color: '#0f172a' }}>
+                  {receiptCalc.companyShare !== '' ? `₹${Number(receiptCalc.companyShare).toLocaleString('en-IN')}` : (receiptCalc.bill ? '—' : 'Repair bill not found')}
+                </div>
               </div>
             )}
             <div className="form-group">
@@ -961,22 +1093,22 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], onClose
               </select>
             </div>
             <div className="form-group">
-              <label className="form-label">Payment Ref. / UTR No.</label>
+              <label className="form-label">Payment Ref. / UTR / Cheque No.</label>
               <input className="form-input" value={form.settlementRefNo} onChange={e => set('settlementRefNo', e.target.value)} placeholder="Transaction / UTR / Cheque No." />
             </div>
             <div className="form-group" style={{ gridColumn: '1/-1' }}>
-              <label className="form-label">Payment File / Receipt Upload</label>
+              <label className="form-label">Payment Proof Upload</label>
               <FileUpload
                 value={form.paymentReceipt}
                 onChange={v => set('paymentReceipt', v)}
                 accept="image/*,.pdf"
-                label="Upload Payment Receipt / Cheque Copy / UTR Screenshot"
+                label={cashless ? 'Upload Insurer Payment Advice / Garage Receipt' : 'Upload Bank Statement / Cheque Copy / UTR Screenshot'}
                 id="action-payment-receipt"
               />
             </div>
             <div className="form-group" style={{ gridColumn: '1/-1' }}>
-              <label className="form-label">Settlement Closure Remarks</label>
-              <textarea className="form-textarea" rows={2} value={form.settlementRemarks} onChange={e => set('settlementRemarks', e.target.value)} placeholder="Final settlement closure notes..." style={{ resize: 'vertical' }} />
+              <label className="form-label">Remarks</label>
+              <textarea className="form-textarea" rows={2} value={form.claimReceiptRemarks} onChange={e => set('claimReceiptRemarks', e.target.value)} placeholder="Any notes about the payment received..." style={{ resize: 'vertical' }} />
             </div>
           </div>
         </>
@@ -991,7 +1123,7 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], onClose
           disabled={saving}
           style={{
             display: 'inline-flex', alignItems: 'center', gap: 8, padding: '10px 22px', fontWeight: 800, fontSize: 13.5,
-            background: effectiveStage === 'incident' ? '#ea580c' : effectiveStage === 'process' ? '#0284c7' : '#059669',
+            background: effectiveStage === 'incident' ? '#ea580c' : effectiveStage === 'process' ? '#0284c7' : effectiveStage === 'received' ? '#7c3aed' : '#059669',
             borderColor: 'transparent'
           }}
         >
@@ -1043,25 +1175,28 @@ const ClaimStatusStepper = ({ status }) => {
 };
 
 const AccidentClaims = ({ defaultStage }) => {
+  const getFirmName = useFirmName();
   const location = useLocation();
   const navigate = useNavigate();
   const [claims, setClaims] = useState([]);
   const [repairs, setRepairs] = useState([]);
   const [cars, setCars] = useState([]);
+  const [deliveries, setDeliveries] = useState([]);
   const [loading, setLoading] = useState(true);
 
   const getStageFromUrl = useCallback(() => {
     if (defaultStage) return defaultStage;
     if (location.pathname.includes('process-of-claim')) return 'process';
+    if (location.pathname.includes('claim-amount-received')) return 'received';
     if (location.pathname.includes('claim-settlement')) return 'settlement';
     if (location.pathname.includes('claim-of-accident')) return 'incident';
     const params = new URLSearchParams(location.search);
     const stage = params.get('stage');
-    if (stage === 'process' || stage === 'settlement' || stage === 'incident') return stage;
+    if (stage === 'process' || stage === 'settlement' || stage === 'incident' || stage === 'received') return stage;
     return 'incident';
   }, [defaultStage, location.pathname, location.search]);
 
-  const [activeStage, setActiveStage] = useState(getStageFromUrl); // 'incident' | 'process' | 'settlement'
+  const [activeStage, setActiveStage] = useState(getStageFromUrl); // 'incident' | 'process' | 'settlement' | 'received'
   const [statusTab, setStatusTab] = useState('pending'); // 'pending' | 'completed'
   const [modalStage, setModalStage] = useState('incident'); // 'incident' | 'process' | 'settlement'
   const [search, setSearch] = useState('');
@@ -1080,10 +1215,11 @@ const AccidentClaims = ({ defaultStage }) => {
     } catch {
       // silent fallback
     }
-    const [c, r, cr] = await Promise.all([getClaims(), getRepairs(), getCars()]);
+    const [c, r, cr, dl] = await Promise.all([getClaims(), getRepairs(), getCars(), getDeliveries()]);
     setClaims(c || []);
     setRepairs(r || []);
     setCars(cr || []);
+    setDeliveries(dl || []);
     if (!silent) setLoading(false);
   }, []);
 
@@ -1130,6 +1266,10 @@ const AccidentClaims = ({ defaultStage }) => {
     } else if (activeStage === 'settlement') {
       pending = claims.filter(c => isStage2Completed(c) && !isStage3Completed(c));
       completed = claims.filter(c => isStage3Completed(c));
+    } else if (activeStage === 'received') {
+      // Approved claims (Cashless + Reimbursement) waiting for the money to be recorded
+      pending = claims.filter(c => isStage4Pending(c));
+      completed = claims.filter(c => isStage4Completed(c));
     } else {
       // 'all' stage:
       pending = claims.filter(c => !isStage3Completed(c));
@@ -1162,6 +1302,8 @@ const AccidentClaims = ({ defaultStage }) => {
       ? '/accident-claims/process-of-claim' 
       : stage === 'settlement' 
       ? '/accident-claims/claim-settlement' 
+      : stage === 'received'
+      ? '/accident-claims/claim-amount-received'
       : '/accident-claims';
     navigate(targetUrl, { replace: true });
   };
@@ -1220,6 +1362,7 @@ const AccidentClaims = ({ defaultStage }) => {
     <table className="data-table">
       <thead>
         <tr>
+          <th scope="col" style={{ whiteSpace: 'nowrap' }}>Firm Name</th>
           <th>Claim No.</th>
           <th>Repair No.</th>
           <th>Vehicle ID</th>
@@ -1246,8 +1389,15 @@ const AccidentClaims = ({ defaultStage }) => {
               <th style={{ textAlign: 'center' }}>Survey Report / Documents</th>
             </>
           )}
+          {activeStage === 'received' && (
+            <>
+              <th>Approved Amount</th>
+              <th>Approved On</th>
+              <th>Repair Bill</th>
+            </>
+          )}
           {activeStage !== 'incident' && <th>Claim Mode</th>}
-          {activeStage !== 'incident' && <th>Expected Settlement</th>}
+          {activeStage !== 'incident' && activeStage !== 'received' && <th>Expected Settlement</th>}
           {activeStage === 'incident' && <th>Status</th>}
           <th style={{ textAlign: 'center' }}>Action</th>
         </tr>
@@ -1272,6 +1422,7 @@ const AccidentClaims = ({ defaultStage }) => {
 
           return (
             <tr key={claim.claimNo}>
+              <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{getFirmName(claim)}</td>
               <td><span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#ea580c' }}>{claim.claimNo}</span></td>
               <td><span style={{ fontFamily: 'monospace', fontWeight: 600, color: '#059669' }}>{claim.repairNo}</span></td>
               <td>
@@ -1303,7 +1454,7 @@ const AccidentClaims = ({ defaultStage }) => {
                     color: currStage === 'incident' ? '#ea580c' : currStage === 'process' ? '#0284c7' : '#059669',
                     border: currStage === 'incident' ? '1px solid #fed7aa' : currStage === 'process' ? '1px solid #bae6fd' : '1px solid #a7f3d0'
                   }}>
-                    {currStage === 'incident' ? '1. Incident' : currStage === 'process' ? '2. Process' : '3. Settlement'}
+                    {currStage === 'incident' ? '1. Incident' : currStage === 'process' ? '2. Process' : currStage === 'received' ? '4. Amount Received' : '3. Settlement'}
                   </span>
                 </td>
               )}
@@ -1400,6 +1551,18 @@ const AccidentClaims = ({ defaultStage }) => {
                 </>
               )}
 
+              {activeStage === 'received' && (() => {
+                const del = deliveries.find(d => d.repairNo && d.repairNo === claim.repairNo);
+                const bill = del?.billAmount || matchedRepair?.billAmount;
+                return (
+                  <>
+                    <td style={{ fontWeight: 800, color: '#059669' }}>{claim.claimApprovedAmount ? `₹${Number(claim.claimApprovedAmount).toLocaleString('en-IN')}` : '—'}</td>
+                    <td style={{ fontSize: 12.5 }}>{formatDate(claim.claimSettlementDate) || '—'}</td>
+                    <td style={{ fontWeight: 700 }}>{bill ? `₹${Number(bill).toLocaleString('en-IN')}` : '—'}</td>
+                  </>
+                );
+              })()}
+
               {activeStage !== 'incident' && (
                 <td>
                   {isCashless ? (
@@ -1416,7 +1579,7 @@ const AccidentClaims = ({ defaultStage }) => {
                 </td>
               )}
 
-              {activeStage !== 'incident' && (
+              {activeStage !== 'incident' && activeStage !== 'received' && (
                 <td>
                   <div>
                     <div style={{ fontWeight: 700, color: '#0f172a' }}>{formatDate(expDate)}</div>
@@ -1450,6 +1613,8 @@ const AccidentClaims = ({ defaultStage }) => {
                           ? '#0284c7'
                           : (activeStage === 'settlement' || (activeStage === 'all' && currStage === 'settlement'))
                           ? '#059669'
+                          : (activeStage === 'received' || (activeStage === 'all' && currStage === 'received'))
+                          ? '#7c3aed'
                           : '#ea580c',
                         borderColor: 'transparent'
                       }}
@@ -1461,10 +1626,14 @@ const AccidentClaims = ({ defaultStage }) => {
                         ? 'Update Process'
                         : activeStage === 'settlement'
                         ? 'Settle Claim'
+                        : activeStage === 'received'
+                        ? 'Record Amount Received'
                         : currStage === 'incident'
                         ? '1. Submit Claim'
                         : currStage === 'process'
                         ? '2. Update Process'
+                        : currStage === 'received'
+                        ? '4. Record Amount Received'
                         : '3. Settle Claim'}
                     </button>
                   ) : (
@@ -1504,6 +1673,7 @@ const AccidentClaims = ({ defaultStage }) => {
     <table className="data-table">
       <thead>
         <tr>
+          <th scope="col" style={{ whiteSpace: 'nowrap' }}>Firm Name</th>
           <th>Claim No.</th>
           <th>Repair No.</th>
           <th>Vehicle ID</th>
@@ -1516,10 +1686,19 @@ const AccidentClaims = ({ defaultStage }) => {
           <th>Est. Amount</th>
           {activeStage === 'process' && <th>Surveyor</th>}
           {activeStage === 'process' && <th>Survey Status</th>}
-          {(activeStage === 'settlement' || activeStage === 'all') && <th>Approved Amount</th>}
-          {(activeStage === 'settlement' || activeStage === 'all') && <th>Settlement Date</th>}
+          {(activeStage === 'settlement' || activeStage === 'all' || activeStage === 'received') && <th>Approved Amount</th>}
+          {(activeStage === 'settlement' || activeStage === 'all' || activeStage === 'received') && <th>{activeStage === 'received' ? 'Approved On' : 'Settlement Date'}</th>}
+          {activeStage === 'received' && (
+            <>
+              <th>Amount Received On</th>
+              <th>Amount Received</th>
+              <th>Deduction</th>
+              <th>Paid To (Garage)</th>
+              <th>Company Share</th>
+            </>
+          )}
           <th>Claim Mode</th>
-          <th>Expected Settlement</th>
+          {activeStage !== 'received' && <th>Expected Settlement</th>}
           <th>Stage Status</th>
           <th style={{ textAlign: 'center' }}>Actions</th>
         </tr>
@@ -1550,6 +1729,7 @@ const AccidentClaims = ({ defaultStage }) => {
 
           return (
             <tr key={claim.claimNo}>
+              <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{getFirmName(claim)}</td>
               <td><span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#ea580c' }}>{claim.claimNo}</span></td>
               <td><span style={{ fontFamily: 'monospace', fontWeight: 600, color: '#059669' }}>{claim.repairNo}</span></td>
               <td>
@@ -1586,7 +1766,7 @@ const AccidentClaims = ({ defaultStage }) => {
                 <td><Badge label={claim.surveyStatus || 'Completed'} variant="success" /></td>
               )}
 
-              {(activeStage === 'settlement' || activeStage === 'all') && (
+              {(activeStage === 'settlement' || activeStage === 'all' || activeStage === 'received') && (
                 <td>
                   {claim.claimApprovedAmount ? (
                     <span style={{ fontWeight: 800, color: '#059669', fontSize: 13 }}>
@@ -1598,7 +1778,7 @@ const AccidentClaims = ({ defaultStage }) => {
                 </td>
               )}
 
-              {(activeStage === 'settlement' || activeStage === 'all') && (
+              {(activeStage === 'settlement' || activeStage === 'all' || activeStage === 'received') && (
                 <td>
                   {claim.claimSettlementDate ? (
                     <div style={{ fontWeight: 700, color: '#059669' }}>
@@ -1609,6 +1789,22 @@ const AccidentClaims = ({ defaultStage }) => {
                   )}
                 </td>
               )}
+
+              {activeStage === 'received' && (() => {
+                const inr = (v) => (v !== undefined && v !== null && v !== '' ? `₹${Number(v).toLocaleString('en-IN')}` : '—');
+                return (
+                  <>
+                    <td style={{ fontWeight: 700, color: '#6d28d9', whiteSpace: 'nowrap' }}>{formatDate(claim.claimReceivedDate) || '—'}</td>
+                    <td style={{ fontWeight: 800, color: '#0f172a' }}>{inr(claim.claimReceivedAmount)}</td>
+                    <td style={{ fontWeight: 700, color: Number(claim.claimDeductionAmount) > 0 ? '#dc2626' : '#475569' }}>
+                      {inr(claim.claimDeductionAmount)}
+                      {claim.deductionReason && <div style={{ fontSize: 11, color: '#64748b', fontWeight: 500 }}>{claim.deductionReason}</div>}
+                    </td>
+                    <td style={{ fontSize: 12.5 }}>{isCashless ? (claim.receivedAccount || '—') : '—'}</td>
+                    <td style={{ fontWeight: 700 }}>{isCashless ? inr(claim.companyShareAmount) : '—'}</td>
+                  </>
+                );
+              })()}
 
               <td>
                 {isCashless ? (
@@ -1624,13 +1820,15 @@ const AccidentClaims = ({ defaultStage }) => {
                 )}
               </td>
 
-              <td>
-                <div>
-                  <div style={{ fontWeight: 700, color: '#0f172a' }}>{formatDate(expDate)}</div>
-                  {isCashless && <span style={{ fontSize: 10.5, fontWeight: 700, color: '#0284c7' }}>Within 24–48h</span>}
-                  {isReimb && <span style={{ fontSize: 10.5, fontWeight: 700, color: '#7c3aed' }}>Within 7–15 Days</span>}
-                </div>
-              </td>
+              {activeStage !== 'received' && (
+                <td>
+                  <div>
+                    <div style={{ fontWeight: 700, color: '#0f172a' }}>{formatDate(expDate)}</div>
+                    {isCashless && <span style={{ fontSize: 10.5, fontWeight: 700, color: '#0284c7' }}>Within 24–48h</span>}
+                    {isReimb && <span style={{ fontSize: 10.5, fontWeight: 700, color: '#7c3aed' }}>Within 7–15 Days</span>}
+                  </div>
+                </td>
+              )}
 
               <td>
                 <span style={{
@@ -1644,6 +1842,8 @@ const AccidentClaims = ({ defaultStage }) => {
                     ? '✓ Survey & Process Done'
                     : activeStage === 'settlement'
                     ? (claim.claimStatus === 'Rejected' ? '❌ Rejected' : '✓ Claim Settled')
+                    : activeStage === 'received'
+                    ? (isCashless ? '✓ Paid to Garage' : '✓ Amount Received')
                     : (claim.claimStatus === 'Rejected' ? '❌ Rejected' : '✓ Settled')}
                 </span>
               </td>
@@ -1654,7 +1854,7 @@ const AccidentClaims = ({ defaultStage }) => {
                   {isAdmin && (
                     <button className="btn btn-ghost btn-xs" title="Edit Claim" onClick={() => { setSelected(claim); setModal('edit'); }}><Edit2 size={15} /></button>
                   )}
-                  {canEdit && (activeStage === 'settlement' || activeStage === 'all') && (
+                  {canEdit && (activeStage === 'settlement' || activeStage === 'all' || activeStage === 'received') && (
                     <button className="btn btn-ghost btn-xs" title="Delete Claim" style={{ color: '#ef4444' }} onClick={() => setDeleteDialog(claim)}><Trash2 size={15} /></button>
                   )}
                 </div>
@@ -1683,6 +1883,8 @@ const AccidentClaims = ({ defaultStage }) => {
               ? 'Claim of Accident' 
               : activeStage === 'process' 
               ? 'Process of Claim' 
+              : activeStage === 'received'
+              ? 'Claim Amount Received'
               : 'Claim Settlement'}
           </h1>
         </div>
@@ -1835,9 +2037,11 @@ const AccidentClaims = ({ defaultStage }) => {
             ? `Stage 1: Claim of Accident — ${selected?.claimNo}`
             : modalStage === 'process'
             ? `Stage 2: Process of Claim — ${selected?.claimNo}`
+            : modalStage === 'received'
+            ? `Stage 4: Claim Amount Received — ${selected?.claimNo}`
             : `Stage 3: Claim Settlement — ${selected?.claimNo}`
         }
-        icon={modalStage === 'settlement' ? CheckCircle2 : modalStage === 'process' ? Clock : Shield}
+        icon={modalStage === 'received' ? BanknoteArrowDown : modalStage === 'settlement' ? CheckCircle2 : modalStage === 'process' ? Clock : Shield}
         size="lg"
       >
         {selected && (
@@ -1846,8 +2050,9 @@ const AccidentClaims = ({ defaultStage }) => {
             targetStage={modalStage}
             repairs={repairs}
             cars={cars}
+            deliveries={deliveries}
             onClose={() => { setModal(null); setSelected(null); }}
-            onSaved={(stg) => {
+            onSaved={(stg, finalStatus) => {
               setModal(null);
               setSelected(null);
               load();
@@ -1855,6 +2060,8 @@ const AccidentClaims = ({ defaultStage }) => {
                 handleStageChange('process');
               } else if (stg === 'process') {
                 handleStageChange('settlement');
+              } else if (stg === 'settlement' && finalStatus !== 'Rejected') {
+                handleStageChange('received');
               } else {
                 setStatusTab('completed');
               }
@@ -1935,6 +2142,43 @@ const AccidentClaims = ({ defaultStage }) => {
                   ));
                 })()}
               </div>
+
+              {/* Settlement & Claim Amount Received (Stage 3 + 4) */}
+              {isStage3Completed(selected) && (
+                <>
+                  <div className="form-section-header" style={{ marginBottom: 12 }}>
+                    <div className="form-section-icon"><BanknoteArrowDown size={17} strokeWidth={2.2} /></div>
+                    <div className="form-section-title">Settlement & Claim Amount Received</div>
+                  </div>
+                  <div className="detail-grid" style={{ marginBottom: 18 }}>
+                    {(() => {
+                      const inr = v => (v !== undefined && v !== null && v !== '' ? `₹${Number(v).toLocaleString('en-IN')}` : '—');
+                      const cashlessView = isCashlessClaim(selected);
+                      const rows = [
+                        ['Approved Amount', inr(selected.claimApprovedAmount)],
+                        ['Approved On', formatDate(selected.claimSettlementDate)],
+                      ];
+                      if (isClaimRejected(selected)) return rows.concat([['Status', 'Rejected']]).map(([l, v]) => (
+                        <div key={l} className="detail-item"><label>{l}</label><div className="value">{v || '—'}</div></div>
+                      ));
+                      rows.push(
+                        ['Amount Status', isStage4Completed(selected) ? (cashlessView ? 'Paid to Garage by Insurer' : 'Received in Company Account') : 'Pending'],
+                        [cashlessView ? 'Insurer Paid Garage On' : 'Amount Received On', formatDate(selected.claimReceivedDate)],
+                        [cashlessView ? 'Amount Paid to Garage' : 'Amount Received', inr(selected.claimReceivedAmount)],
+                        ['Deduction', inr(selected.claimDeductionAmount)],
+                        ['Deduction Reason', selected.deductionReason],
+                        ['Payout Mode', selected.settlementPaymentMode],
+                        ['UTR / Cheque No.', selected.settlementRefNo],
+                      );
+                      if (cashlessView) rows.push(['Paid To (Garage)', selected.receivedAccount], ['Company Share', inr(selected.companyShareAmount)]);
+                      if (selected.claimReceiptRemarks) rows.push(['Remarks', selected.claimReceiptRemarks]);
+                      return rows.map(([l, v]) => (
+                        <div key={l} className="detail-item"><label>{l}</label><div className="value">{v || '—'}</div></div>
+                      ));
+                    })()}
+                  </div>
+                </>
+              )}
 
               {/* 3. Process Claim: Documents & Evidence */}
               <div style={{ marginTop: 22, borderTop: '1px solid #e2e8f0', paddingTop: 18 }}>

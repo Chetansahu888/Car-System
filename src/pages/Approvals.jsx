@@ -1,5 +1,6 @@
 // pages/Approvals.jsx
 import { useState, useEffect, useCallback } from 'react';
+import { useFirmName } from '../hooks/useFirmName';
 import {
   CheckCircle, Search, X, XCircle, Eye, ShieldCheck, Clock,
   Car, Wrench, AlertCircle, FileText, CheckCircle2, Shield, Lock, Edit2
@@ -312,6 +313,7 @@ const EditApprovalModal = ({ offer, onClose, onSaved }) => {
 
 // ─── MAIN APPROVALS PAGE ───────────────────────────────────────────────────────
 const Approvals = () => {
+  const getFirmName = useFirmName();
   const [activeTab, setActiveTab] = useState('pending'); // 'pending' | 'history'
   const [offers, setOffers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -489,6 +491,7 @@ const Approvals = () => {
             <table className="data-table">
               <thead>
                 <tr>
+                  <th scope="col" style={{ whiteSpace: 'nowrap' }}>Firm Name</th>
                   <th>Repair No.</th>
                   <th>Vehicle ID</th>
                   <th>Planned Date</th>
@@ -508,6 +511,7 @@ const Approvals = () => {
                   const plannedDateColP = offer.plannedDate2 || '';
                   return (
                     <tr key={offer.id || offer.repairNo}>
+                      <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{getFirmName(offer)}</td>
                       <td><span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#059669' }}>{offer.repairNo}</span></td>
                       <td><span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#0f172a', background: '#f1f5f9', padding: '3px 8px', borderRadius: 6, fontSize: 12 }}>{offer.vehicleId || '—'}</span></td>
                       <td>
@@ -576,6 +580,7 @@ const Approvals = () => {
             <table className="data-table">
               <thead>
                 <tr>
+                  <th scope="col" style={{ whiteSpace: 'nowrap' }}>Firm Name</th>
                   <th>Repair No.</th>
                   <th>Vehicle ID</th>
                   <th>Planned Date</th>
@@ -596,6 +601,7 @@ const Approvals = () => {
                   const actualDateColQ = offer.actualDate2 || offer.approvedAt || '';
                   return (
                     <tr key={offer.id || offer.repairNo}>
+                      <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{getFirmName(offer)}</td>
                       <td><span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#059669' }}>{offer.repairNo}</span></td>
                       <td><span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#0f172a', background: '#f1f5f9', padding: '3px 8px', borderRadius: 6, fontSize: 12 }}>{offer.vehicleId || '—'}</span></td>
                       <td>

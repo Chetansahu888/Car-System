@@ -1,5 +1,6 @@
 // pages/DeliveryPlanning.jsx
 import { useState, useEffect, useCallback } from 'react';
+import { useFirmName } from '../hooks/useFirmName';
 import { Truck, Plus, Search, Eye, X, Lock, Wrench, CreditCard, FileText } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getRepairs, getVendorOffers, addDeliveryPlanning, getDeliveryPlanning, syncAllFromSheets, onStoreUpdate } from '../store/dataStore';
@@ -120,6 +121,7 @@ const DeliveryPlanningForm = ({ repair, onClose, onSaved }) => {
 };
 
 const DeliveryPlanning = () => {
+  const getFirmName = useFirmName();
   const [repairs, setRepairs] = useState([]);
   const [vendorOffers, setVendorOffers] = useState([]);
   const [deliveryPlans, setDeliveryPlans] = useState([]);
@@ -200,6 +202,7 @@ const DeliveryPlanning = () => {
             <table className="data-table">
               <thead>
                 <tr>
+                  <th scope="col" style={{ whiteSpace: 'nowrap' }}>Firm Name</th>
                   <th>Repair No.</th>
                   <th>Vehicle</th>
                   <th>Garage</th>
@@ -214,6 +217,7 @@ const DeliveryPlanning = () => {
                   const plan = hasPlan(repair.repairNo);
                   return (
                     <tr key={repair.repairNo}>
+                      <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{getFirmName(repair)}</td>
                       <td><span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#059669' }}>{repair.repairNo}</span></td>
                       <td><div style={{ fontWeight: 700, color: '#0f172a' }}>{repair.carName}</div><div style={{ fontSize: 11.5, color: '#64748b' }}>{repair.vehicleId}</div></td>
                       <td>{repair.garage}</td>

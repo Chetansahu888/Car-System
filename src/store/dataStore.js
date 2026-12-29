@@ -2,6 +2,9 @@
 // Dual-layer data store: Synchronous local state + background sync to connected Google Sheets API.
 
 import { getScriptUrl, fetchFromSheet, sendToSheet } from '../api/googleSheetsClient';
+import { mergeEmiRows, emiLoanNo } from '../utils/emiSync';
+import { createEmiPayment, isEmiPayment, applyEmiPayments } from '../utils/emiWorkflow';
+import { mapPaymentToSheet, mergeSheetPayments } from '../utils/paymentSheet';
 import { createTimestamp, today, calculateExpectedSettlementDate, calcEmiDetails } from '../utils/dateUtils';
 import { generateClaimNo, generateId, generateEmiNo, generateInsuranceId, generateRenewalId } from '../utils/idGenerator';
 
@@ -18,6 +21,7 @@ const KEYS = {
   FASTAGS: 'cms_fastags',
   USERS: 'cms_users',
   RENEWALS: 'cms_insurance_renewals',
+  EMI_NUMBERS: 'cms_emi_numbers',
 };
 
 export const PAGE_STEPS = [
@@ -93,6 +97,7 @@ export const mapUserToSheet = (user) => {
     "Approvals": formatLevel('approvals'),
     "Delivery Of Car": formatLevel('delivery'),
     "Payment": formatLevel('payment'),
+    "Car Report": formatLevel('report'),
   };
 };
 
@@ -201,12 +206,21 @@ export const mapCarToSheet = (car) => ({
 });
 
 // ─── MAPPER FOR "EMI On Vehicle" SHEET (EXACT 12 COLUMNS A:L, ROW 6 HEADERS, DATA ROW 7+) ───
+// EMI numbers already used in the "EMI On Vehicle" sheet. Rows there may not be linked to a vehicle
+// (old rows have an empty Vehicle ID), so the cars list alone can miss them; a new EMI must never reuse one.
+export const nextEmiNo = (existingCars = []) => {
+  let known = [];
+  try { known = JSON.parse(localStorage.getItem(KEYS.EMI_NUMBERS) || '[]'); } catch { known = []; }
+  return generateEmiNo([...(existingCars || []), ...known.map(emiNo => ({ emiNo }))]);
+};
+
 export const mapEmiToSheet = (car, existingCars = []) => {
   const emiCalc = calcEmiDetails(car);
-  const emiNo = car.emiNo || generateEmiNo(existingCars);
+  const emiNo = car.emiNo || nextEmiNo(existingCars);
   return {
     "Timestamps": car.timestamp || car.createdAt || createTimestamp(),
     "EMI No": emiNo,
+    "Vehicle ID": car.vehicleId || '',
     "HYPOTHICATION BANK": car.hypothecationBank || '',
     "Total Loan Amount (₹)": car.loanAmount || '',
     "Monthly EMI Amount (₹)": car.emiAmount || '',
@@ -227,7 +241,7 @@ export const syncEmiToSheet = async (car) => {
 
   const cars = load(KEYS.CARS);
   if (!car.emiNo) {
-    car.emiNo = generateEmiNo(cars);
+    car.emiNo = nextEmiNo(cars);
     const carIdx = cars.findIndex(c => c.vehicleId === car.vehicleId || (car.registrationNo && c.registrationNo === car.registrationNo));
     if (carIdx !== -1) {
       cars[carIdx].emiNo = car.emiNo;
@@ -297,6 +311,7 @@ export const mapSheetRowToCar = (row, index) => {
     insurance: isIns ? 'Yes' : 'No',
     copyOfRegistration: get('Copy Of Registration', 'Copy of Registration', 'copyOfRegistration'),
     // Hypothecation & EMI fields (if also populated from EMI On Vehicle)
+    emiNo: get('EMI No', 'emiNo'),
     hypothecationBank: get('HYPOTHICATION BANK', 'Hypothecation Bank', 'Bank Name', 'hypothecationBank'),
     loanAmount: get('LOAN AMOUNT', 'Loan Amount', 'loanAmount', 'Total Loan Amount'),
     emiStartDate: get('EMI START DATE', 'EMI Start Date', 'emiStartDate', 'Loan Start Date'),
@@ -319,6 +334,11 @@ export const mapSheetRowToCar = (row, index) => {
     timestamp: get('Timestamp', 'timestamp') || createTimestamp(),
   };
 };
+
+// A vehicle is listed on the Vehicle on EMI page only when its loan row exists in the
+// "EMI On Vehicle" sheet (the EMI No is filled from that row). "EMI on Vehicle = Yes" in
+// Purchase Car Details alone is not enough.
+export const hasEmiRecord = (car) => checkHasEmi(car) && !!String(car?.emiNo || '').trim();
 
 export const checkHasEmi = (car) => {
   if (!car) return false;
@@ -781,6 +801,8 @@ export const mapSheetRowToRepair = (row, index) => {
     expectedCompletionDate: row['Expected Repair Completion Date'] || row['Expected Completion Date'] || row['Date of Delivery From Garage'] || row['Date Of Delivery From Garage'] || row.expectedCompletionDate || '',
     plannedDate2: row['Planned 2'] || row['Planned Date 2'] || row.plannedDate2 || '',
     actualDate2: row['Actual 2'] || row['Actual Date 2'] || row.actualDate2 || '',
+    offerApprovalStatus: String(row['Approval Status'] || '').trim(),
+    offerRejectionReason: String(row['Rejection Reason'] || '').trim(),
     plannedDate3: row['Planned 3'] || row['Planned Date 3'] || row.plannedDate3 || '',
     actualDate3: row['Actual 3'] || row['Actual Date 3'] || row.actualDate3 || '',
     dateVehicleReceived: row['Date Of Vechile Received Back'] || row['Date Of Vehicle Received Back'] || row['Date of Vehicle Received Back'] || row.dateVehicleReceived || '',
@@ -915,6 +937,25 @@ export const mapSheetRowToClaim = (row, index) => {
     planned2: get('Planned 2', 'planned2'),
     actual2: get('Actual 2', 'actual2', 'actualDate2'),
     delay2: get('Delay 2', 'delay2'),
+    // Stage 4: Claim Amount Received
+    planned3: get('Planned 3', 'planned3'),
+    actual3: get('Actual 3', 'actual3', 'actualDate3'),
+    delay3: get('Delay 3', 'delay3'),
+    claimReceivedDate: get('Claim Amount Received Date', 'claimReceivedDate'),
+    claimReceivedAmount: get('Claim Received Amount (₹)', 'Claim Received Amount', 'claimReceivedAmount'),
+    claimDeductionAmount: get('Claim Deduction (₹)', 'Claim Deduction', 'claimDeductionAmount'),
+    deductionReason: get('Deduction Reason', 'deductionReason'),
+    receivedAccount: get('Received In / Paid To', 'receivedAccount'),
+    companyShareAmount: get('Company Share Amount (₹)', 'Company Share Amount', 'companyShareAmount'),
+    claimReceiptStatus: get('Claim Receipt Status', 'claimReceiptStatus'),
+    claimReceiptRemarks: get('Claim Receipt Remarks', 'claimReceiptRemarks'),
+    stage4Completed: (() => {
+      const explicit = get('Stage 4 Completed', 'stage4Completed');
+      if (explicit !== undefined && String(explicit).trim() !== '') return explicit === true || explicit === 'true' || explicit === 'Yes';
+      const act3 = get('Actual 3', 'actual3');
+      const recDate = get('Claim Amount Received Date', 'claimReceivedDate');
+      return !!(act3 && String(act3).trim() !== '' && String(act3).trim() !== '—') || !!(recDate && String(recDate).trim() !== '');
+    })(),
     stage1Completed: (() => {
       const explicit = get('Stage 1 Completed', 'stage1Completed');
       if (explicit !== undefined && String(explicit).trim() !== '') return explicit === true || explicit === 'true' || explicit === 'Yes';
@@ -1254,6 +1295,8 @@ export const syncAllFromSheets = async (silent = false) => {
     if (remoteData) {
       let changed = false;
 
+      const previousCars = load(KEYS.CARS);
+
       // 1. Purchase Car Details
       const carsSheet = getSheetDataFromRemote(remoteData, ['Purchase Car Details', 'Purchase Car', 'cars', 'purchasecardetails', 'purchasecar']);
       if (carsSheet && Array.isArray(carsSheet.data)) {
@@ -1268,47 +1311,11 @@ export const syncAllFromSheets = async (silent = false) => {
       // 1b. EMI On Vehicle (merge EMI loan details into cars)
       const emiSheet = getSheetDataFromRemote(remoteData, ['EMI On Vehicle', 'EMI on Vehicle', 'Vehicle On EMI', 'Vehicle on EMI', 'emionvehicle', 'vehicleonemi', 'emi']);
       if (emiSheet && Array.isArray(emiSheet.data)) {
+        const sheetEmiNos = [...new Set(emiSheet.data.map(r => emiLoanNo(r['EMI No'] || r['EMI NO'] || '')).filter(Boolean))];
+        localStorage.setItem(KEYS.EMI_NUMBERS, JSON.stringify(sheetEmiNos));
         const currentCars = load(KEYS.CARS);
-        let emiMerged = false;
-        const updatedCars = currentCars.map(car => {
-          const emiRow = emiSheet.data.find(r => {
-            const rowEmiNo = String(r['EMI No'] || r.emiNo || '').trim().toLowerCase();
-            if (rowEmiNo && car.emiNo && rowEmiNo === String(car.emiNo).trim().toLowerCase()) return true;
-
-            const rowReg = String(r['REGISTRATION NO.'] || r['Registration No.'] || r['registrationNo'] || '').trim().toLowerCase();
-            const carReg = String(car.registrationNo || '').trim().toLowerCase();
-            if (rowReg && carReg && rowReg === carReg) return true;
-
-            const rowVid = String(r['Vehicle ID'] || r['vehicleId'] || '').trim().toLowerCase();
-            const carVid = String(car.vehicleId || '').trim().toLowerCase();
-            if (rowVid && carVid && rowVid === carVid) return true;
-
-            // Match by numeric index (e.g. EMI-0002 matches CAR-0002)
-            const emiNum = rowEmiNo.replace(/[^0-9]/g, '');
-            const carNum = String(car.vehicleId || '').replace(/[^0-9]/g, '');
-            return !!(emiNum && carNum && parseInt(emiNum, 10) === parseInt(carNum, 10));
-          });
-          if (!emiRow) return car;
-
-          emiMerged = true;
-          return {
-            ...car,
-            hasEmi: true,
-            emiStatus: 'Yes',
-            emiNo: emiRow['EMI No'] || car.emiNo || '',
-            hypothecationBank: emiRow['HYPOTHICATION BANK'] || emiRow['Hypothecation Bank'] || car.hypothecationBank || '',
-            loanAmount: emiRow['Total Loan Amount (₹)'] || emiRow['LOAN AMOUNT'] || emiRow['Loan Amount'] || car.loanAmount || '',
-            emiAmount: emiRow['Monthly EMI Amount (₹)'] || emiRow['EMI AMOUNT'] || emiRow['EMI Amount'] || car.emiAmount || '',
-            emiStartDate: emiRow['EMI Start Date'] || emiRow['EMI START DATE'] || car.emiStartDate || '',
-            lastEmiDate: emiRow['Last EMI Date'] || emiRow['LAST EMI DATE'] || car.lastEmiDate || '',
-            dateOfReleaseHypothecation: emiRow['DATE OF RELEASE OF HYPOTHICATION'] || car.dateOfReleaseHypothecation || '',
-            totalEmis: emiRow['Total Tenure (Months / Total EMIs)'] || emiRow['TOTAL EMIS'] || emiRow['Total EMIs'] || car.totalEmis || '',
-            paidEmis: emiRow['EMIs Paid So Far (Count)'] || emiRow['PAID EMIS'] || emiRow['Paid EMIs'] || car.paidEmis || '',
-            paidEmiAmount: emiRow['Amount Paid So Far (₹) (अब तक पे किया)'] || emiRow['PAID EMI AMOUNT'] || car.paidEmiAmount || '',
-            remainingLoanAmount: emiRow['Remaining Balance to Pay (₹) (बाकी है)'] || emiRow['REMAINING LOAN AMOUNT'] || car.remainingLoanAmount || '',
-          };
-        });
-        if (emiMerged && JSON.stringify(currentCars) !== JSON.stringify(updatedCars)) {
+        const updatedCars = mergeEmiRows(currentCars, emiSheet.data, previousCars);
+        if (JSON.stringify(currentCars) !== JSON.stringify(updatedCars)) {
           localStorage.setItem(KEYS.CARS, JSON.stringify(updatedCars));
           changed = true;
         }
@@ -1332,7 +1339,8 @@ export const syncAllFromSheets = async (silent = false) => {
           if (hasOffer) {
             const existingOffer = currentOffers.find(o => o.repairNo === r.repairNo);
             const typesArr = Array.isArray(r.typesOfRepair) ? r.typesOfRepair : (typeof r.typesOfRepair === 'string' ? r.typesOfRepair.split(',').map(s => s.trim()).filter(Boolean) : []);
-            const isApproved = !!(r.actualDate2 || existingOffer?.approvalStatus === 'Approved' || r.repairStatus === 'Approved');
+            const isRejected = /^rejected$/i.test(r.offerApprovalStatus || '') && !r.actualDate2;
+            const isApproved = !isRejected && !!(r.actualDate2 || existingOffer?.approvalStatus === 'Approved' || r.repairStatus === 'Approved');
 
             fmsOffers.push({
               id: existingOffer?.id || `offer_${r.repairNo}`,
@@ -1348,7 +1356,8 @@ export const syncAllFromSheets = async (silent = false) => {
               photoOfOffer: r.photoOfOffer,
               insurance: r.insurance || 'No',
               typesOfRepair: typesArr,
-              approvalStatus: isApproved ? 'Approved' : (r.repairStatus === 'Rejected' ? 'Rejected' : 'Pending'),
+              approvalStatus: isApproved ? 'Approved' : ((isRejected || r.repairStatus === 'Rejected' || existingOffer?.approvalStatus === 'Rejected') ? 'Rejected' : 'Pending'),
+              rejectionReason: r.offerRejectionReason || existingOffer?.rejectionReason || '',
               approvedAt: r.actualDate2 || existingOffer?.approvedAt || '',
               timestamp: r.actualDate || r.timestamp,
               createdAt: r.actualDate || r.createdAt
@@ -1398,7 +1407,7 @@ export const syncAllFromSheets = async (silent = false) => {
 
         // Also sync payments from repairs/deliveries
         const currentPayments = load(KEYS.PAYMENTS);
-        const fmsPayments = [];
+        const fmsPayments = currentPayments.filter(isEmiPayment);
         validMappedRepairs.forEach(r => {
           if (r.actualDate3 || r.dateVehicleReceived || r.repairStatus === 'Delivered' || r.repairStatus === 'Payment Completed') {
             const existingPay = currentPayments.find(p => p.repairNo === r.repairNo);
@@ -1423,6 +1432,37 @@ export const syncAllFromSheets = async (silent = false) => {
           localStorage.setItem(KEYS.PAYMENTS, JSON.stringify(fmsPayments));
           changed = true;
         }
+      }
+
+      // Payment rows include EMI entries, which do not originate in FMS.
+      const paymentSheet = getSheetDataFromRemote(remoteData, ['Payment', 'Payments']);
+      if (paymentSheet && Array.isArray(paymentSheet.data)) {
+        const payments = load(KEYS.PAYMENTS);
+        const merged = mergeSheetPayments(payments, paymentSheet.data);
+        if (JSON.stringify(payments) !== JSON.stringify(merged)) {
+          localStorage.setItem(KEYS.PAYMENTS, JSON.stringify(merged));
+          changed = true;
+        }
+        // A repair whose payment is completed in the Payment sheet is "Payment Completed" (FMS has no such column)
+        const paidRepairs = new Set(merged.filter(p => !isEmiPayment(p) && p.repairNo && p.paymentStatus === 'Payment Completed').map(p => p.repairNo));
+        if (paidRepairs.size) {
+          const repairsNow = load(KEYS.REPAIRS);
+          let repairsChanged = false;
+          repairsNow.forEach(r => {
+            if (paidRepairs.has(r.repairNo) && r.repairStatus !== 'Payment Completed') { r.repairStatus = 'Payment Completed'; repairsChanged = true; }
+          });
+          if (repairsChanged) { localStorage.setItem(KEYS.REPAIRS, JSON.stringify(repairsNow)); changed = true; }
+        }
+      }
+      const emiCars = load(KEYS.CARS);
+      if (emiSheet && Array.isArray(emiSheet.data)) {
+        await syncSubmittedEmiInstallments(emiCars, load(KEYS.PAYMENTS), emiSheet.data);
+      }
+      markPaidInstallmentsInSheet(emiCars, load(KEYS.PAYMENTS));
+      const reconciledCars = applyEmiPayments(emiCars, load(KEYS.PAYMENTS));
+      if (JSON.stringify(emiCars) !== JSON.stringify(reconciledCars)) {
+        localStorage.setItem(KEYS.CARS, JSON.stringify(reconciledCars));
+        changed = true;
       }
 
       // 3. Claims
@@ -1683,12 +1723,14 @@ export const deleteCar = async (vehicleId) => {
 
     if (carToDelete.hasEmi === true || carToDelete.hasEmi === 'Yes' || carToDelete.emiStatus === 'Yes' || checkHasEmi(carToDelete)) {
       try {
+        const emiKeyField = carToDelete.emiNo ? 'EMI No' : 'Vehicle ID';
+        const emiKeyValue = carToDelete.emiNo || carToDelete.vehicleId;
         await sendToSheet({
           action: 'delete',
           sheetName: 'EMI On Vehicle',
-          keyField,
-          keyValue,
-          data: { [keyField]: keyValue }
+          keyField: emiKeyField,
+          keyValue: emiKeyValue,
+          data: { [emiKeyField]: emiKeyValue }
         });
       } catch (e) {
         console.warn('Delete from EMI On Vehicle error:', e);
@@ -1999,6 +2041,16 @@ export const claimToSheetRow = (item, isInitialSync = false) => {
     if (item.settlementRemarks) {
       row['Settlement Closure Remarks'] = item.settlementRemarks;
     }
+    // Stage 4: Claim Amount Received
+    if (item.actual3) row['Actual 3'] = item.actual3;
+    if (item.claimReceivedDate) row['Claim Amount Received Date'] = item.claimReceivedDate;
+    if (item.claimReceivedAmount !== undefined && item.claimReceivedAmount !== '') row['Claim Received Amount (₹)'] = item.claimReceivedAmount;
+    if (item.claimDeductionAmount !== undefined && item.claimDeductionAmount !== '') row['Claim Deduction (₹)'] = item.claimDeductionAmount;
+    if (item.deductionReason) row['Deduction Reason'] = item.deductionReason;
+    if (item.receivedAccount) row['Received In / Paid To'] = item.receivedAccount;
+    if (item.companyShareAmount !== undefined && item.companyShareAmount !== '') row['Company Share Amount (₹)'] = item.companyShareAmount;
+    if (item.claimReceiptStatus) row['Claim Receipt Status'] = item.claimReceiptStatus;
+    if (item.claimReceiptRemarks) row['Claim Receipt Remarks'] = item.claimReceiptRemarks;
     if (item.accidentPhotos) {
       row['Accident Photos'] = typeof item.accidentPhotos === 'object' ? (item.accidentPhotos?.url || '') : (item.accidentPhotos || '');
     }
@@ -2412,6 +2464,11 @@ export const processAccidentClaim = async (claimNo, processData) => {
     all[idx].actual2 = now;
     all[idx].actualDate2 = now;
   }
+  // Stage 4 (Claim Amount Received): Actual 3 is stamped once when the receipt is recorded
+  if (processData.stage4Completed && !all[idx].actual3) {
+    all[idx].actual3 = now;
+    all[idx].actualDate3 = now;
+  }
   if (!all[idx].actual) {
     all[idx].actual = now;
   }
@@ -2474,9 +2531,11 @@ export const processAccidentClaim = async (claimNo, processData) => {
     // Stage 3 ("Final Settlement & Payout Details") Columns - exactly matching Sheet Row 6 (Cols AO to AX):
     'Final Approved Claim Amount (₹)': all[idx].claimApprovedAmount || all[idx].estimatedClaimAmount || '',
     'Claim Approved Amount': all[idx].claimApprovedAmount || all[idx].estimatedClaimAmount || '',
-    'Actual Settlement Date': all[idx].claimSettlementDate || today(),
-    'Settlement Date': all[idx].claimSettlementDate || today(),
-    'Claim Final Status': all[idx].claimFinalStatus || all[idx].claimStatus || 'Settled (Approved & Paid)',
+    // Settlement date / final status only exist once Stage 3 is done; writing them earlier
+    // made the sheet report un-approved claims as settled.
+    'Actual Settlement Date': isStage3 ? (all[idx].claimSettlementDate || today()) : (all[idx].claimSettlementDate || ''),
+    'Settlement Date': isStage3 ? (all[idx].claimSettlementDate || today()) : (all[idx].claimSettlementDate || ''),
+    'Claim Final Status': isStage3 ? (all[idx].claimFinalStatus || all[idx].claimStatus || 'Settled') : (all[idx].claimFinalStatus || ''),
     'Settlement / Payout Mode': all[idx].settlementPaymentMode || 'Direct to Network Garage (Cashless)',
     'Payment Ref. / UTR No.': all[idx].settlementRefNo || '',
     'Payment File / Receipt Upload': typeof all[idx].paymentReceipt === 'string' ? all[idx].paymentReceipt : (all[idx].paymentReceipt?.url || ''),
@@ -2720,7 +2779,13 @@ export const rejectVendorOffer = async (id, reason) => {
   const now = createTimestamp();
   all[idx] = { ...all[idx], approvalStatus: 'Rejected', rejectionReason: reason, rejectedAt: now };
   save(KEYS.VENDOR_OFFERS, all);
-  sendToSheet({ action: 'update', sheetName: 'Vendor_Offers', keyField: 'id', keyValue: id, data: all[idx] });
+  // Recorded in FMS (the offer lives there); Actual 2 stays empty because nothing was approved.
+  await sendToSheet({
+    action: 'submit_rejection',
+    sheetName: 'FMS',
+    keyValue: all[idx].repairNo,
+    data: { 'Car Repair No.': all[idx].repairNo, 'Approval Status': 'Rejected', 'Rejection Reason': reason || '' }
+  });
   return all[idx];
 };
 
@@ -2761,7 +2826,8 @@ export const addDeliveryPlanning = async (dp) => {
   const item = { ...dp, timestamp: now, createdAt: now };
   all.push(item);
   save(KEYS.DELIVERY_PLANNING, all);
-  await sendToSheet({ action: 'add', sheetName: 'Delivery_Planning', data: item });
+  // No sheet write here: the Google Sheet has no planning tab (FMS is updated below), and writing to a
+  // missing tab makes Apps Script create a stray "Delivery_Planning" sheet.
 
   // Create delivery record
   const deliveries = load(KEYS.DELIVERIES);
@@ -2770,7 +2836,6 @@ export const addDeliveryPlanning = async (dp) => {
     const newDel = { ...dp, deliveryStatus: 'Delivery Pending', id: `del_${Date.now()}`, timestamp: now, createdAt: now };
     deliveries.push(newDel);
     save(KEYS.DELIVERIES, deliveries);
-    sendToSheet({ action: 'add', sheetName: 'Delivery_Car', data: newDel });
   }
 
   // Update repair status
@@ -2877,7 +2942,7 @@ export const submitDelivery = async (deliveryInput) => {
     };
     payments.push(newPay);
     save(KEYS.PAYMENTS, payments);
-    sendToSheet({ action: 'add', sheetName: 'Payment', data: newPay });
+    sendToSheet({ action: 'add', sheetName: 'Payment', data: mapPaymentToSheet(newPay, load(KEYS.CARS)) });
   }
 
   // Update repair status
@@ -2949,42 +3014,136 @@ export const getPayments = async () => {
   return load(KEYS.PAYMENTS);
 };
 
-export const updatePaymentStatus = async (repairNo, status) => {
-  const payments = load(KEYS.PAYMENTS);
-  const idx = payments.findIndex(p => p.repairNo === repairNo);
-  if (idx === -1) throw new Error('Payment not found');
-  const now = createTimestamp();
-  payments[idx] = { ...payments[idx], paymentStatus: status, updatedAt: now };
-  save(KEYS.PAYMENTS, payments);
-  await sendToSheet({ action: 'update', sheetName: 'Payment', keyField: 'repairNo', keyValue: repairNo, data: payments[idx] });
+// Read payment-related source records without running any source-page mutations.
+export const getPaymentSourceData = async () => ({
+  cars: load(KEYS.CARS), repairs: load(KEYS.REPAIRS), deliveries: load(KEYS.DELIVERIES),
+  offers: load(KEYS.VENDOR_OFFERS), insurance: load(KEYS.INSURANCE), renewals: load(KEYS.RENEWALS),
+  claims: load(KEYS.CLAIMS), challans: load(KEYS.CHALLANS), fastags: load(KEYS.FASTAGS),
+});
 
-  if (status === 'Payment Completed') {
-    const repairs = load(KEYS.REPAIRS);
-    const ri = repairs.findIndex(r => r.repairNo === repairNo);
-    if (ri !== -1) {
-      repairs[ri].repairStatus = 'Payment Completed';
-      repairs[ri].updatedAt = now;
-      save(KEYS.REPAIRS, repairs);
-      sendToSheet({
-        action: 'update',
-        sheetName: 'FMS',
-        keyField: 'Car Repair No.',
-        keyValue: repairNo,
-        data: mapRepairToSheet(repairs[ri])
-      });
-    }
+export const completeEmiForPayment = async (vehicleId) => {
+  const car = load(KEYS.CARS).find(c => c.vehicleId === vehicleId);
+  if (!car) throw new Error('Vehicle not found');
+  const payments = load(KEYS.PAYMENTS);
+  const open = payments.find(p => isEmiPayment(p) && p.vehicleId === vehicleId && p.emiNo === car.emiNo && p.paymentStatus !== 'Payment Completed');
+  if (open) {
+    await sendEmiInstallmentSubmitted(open, car);
+    return open;
   }
-  return payments[idx];
+  const record = createEmiPayment(car, createTimestamp());
+  const existing = payments.find(p => p.id === record.id);
+  if (existing) return existing;
+  payments.push(record);
+  save(KEYS.PAYMENTS, payments);
+  await sendToSheet({ action: 'update', sheetName: 'Payment', keyField: 'id', keyValue: record.id, data: mapPaymentToSheet(record, load(KEYS.CARS)) });
+  await sendEmiInstallmentSubmitted(record, car);
+  return record;
 };
 
-export const updatePayment = async (repairNo, updates) => {
+export const updatePaymentStatus = (reference, status) => updatePayment(reference, { paymentStatus: status });
+
+// Actual closes the EMI submission task; Emi Paid is a separate payment confirmation.
+const sendEmiInstallmentSubmitted = (payment, car) => {
+  const submittedAt = payment.readyAt || payment.createdAt || payment.timestamp;
+  if (!submittedAt || !payment.paymentNo) return Promise.resolve(false);
+  return sendToSheet({
+    action: 'emi_installment_submitted', sheetName: 'EMI On Vehicle',
+    keyField: 'EMI No', keyValue: payment.paymentNo,
+    data: { ...mapEmiToSheet(car), 'EMI No': payment.paymentNo, 'Actual': submittedAt },
+  });
+};
+
+// Repair earlier queued entries whose submission was saved only in Payment.
+// Use the sheet's Actual as acknowledgement; failed/opaque writes are retried on sync.
+const syncSubmittedEmiInstallments = async (cars, payments, rows) => {
+  const read = (row, name) => {
+    const norm = text => String(text).toLowerCase().replace(/[^a-z0-9]/g, '');
+    const key = Object.keys(row).find(key => norm(key) === norm(name));
+    return key === undefined ? '' : String(row[key] ?? '').trim();
+  };
+  const submitted = new Set(rows.filter(row => read(row, 'Actual')).map(row => read(row, 'EMI No').toUpperCase()));
+  for (const payment of payments.filter(p => isEmiPayment(p) && p.paymentNo)) {
+    if (submitted.has(payment.paymentNo.toUpperCase())) continue;
+    const car = cars.find(c => c.vehicleId === payment.vehicleId && c.emiNo === payment.emiNo);
+    if (car) await sendEmiInstallmentSubmitted(payment, car);
+  }
+};
+
+// "Emi Paid" in the EMI On Vehicle sheet is filled only for installments whose payment is in
+// Payment History (status "Payment Completed").
+const sendEmiInstallmentPaid = (payment, car) => {
+  const loanCalc = car ? calcEmiDetails(car) : null;
+  return sendToSheet({
+    action: 'emi_installment_paid',
+    sheetName: 'EMI On Vehicle',
+    keyField: 'EMI No',
+    keyValue: payment.paymentNo,
+    data: {
+      'EMI No': payment.paymentNo,
+      'Emi Paid': payment.paymentDate || toSheetDay(payment.paidAt) || today(),
+      'Actual': payment.readyAt || payment.createdAt || payment.timestamp || payment.paidAt || createTimestamp(),
+      ...(car ? {
+        'EMIs Paid So Far (Count)': String(car.paidEmis ?? ''),
+        'Amount Paid So Far (₹) (अब तक पे किया)': String(car.paidEmiAmount ?? loanCalc?.paidAmount ?? ''),
+        'Remaining Balance to Pay (₹) (बाकी है)': String(car.remainingLoanAmount ?? loanCalc?.remainingAmount ?? ''),
+      } : {}),
+    },
+  });
+};
+
+const toSheetDay = (timestamp) => {
+  const m = String(timestamp || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  return m ? `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}` : '';
+};
+
+// Catches EMI payments completed elsewhere (e.g. from the Payment sheet) whose installment row
+// is not yet marked paid. Each installment is sent once per device.
+const markPaidInstallmentsInSheet = (cars, payments) => {
+  let sent = [];
+  try { sent = JSON.parse(localStorage.getItem('cms_emi_paid_sent') || '[]'); } catch { sent = []; }
+  const sentSet = new Set(sent);
+  payments.filter(p => isEmiPayment(p) && p.paymentStatus === 'Payment Completed' && p.paymentNo).forEach(p => {
+    const car = cars.find(c => c.vehicleId === p.vehicleId && c.emiNo === p.emiNo);
+    if (!car) return;
+    const marked = Array.isArray(car.emiPaidInstallments) ? car.emiPaidInstallments : [];
+    if (marked.includes(String(p.paymentNo).toUpperCase()) || sentSet.has(p.paymentNo)) return;
+    sentSet.add(p.paymentNo);
+    sendEmiInstallmentPaid(p, applyEmiPayments([car], payments)[0]);
+  });
+  localStorage.setItem('cms_emi_paid_sent', JSON.stringify([...sentSet]));
+};
+
+export const updatePayment = async (reference, updates) => {
   const payments = load(KEYS.PAYMENTS);
-  const idx = payments.findIndex(p => p.repairNo === repairNo || p.id === repairNo);
+  const idx = payments.findIndex(p => p.id === reference || p.paymentNo === reference || p.repairNo === reference);
   if (idx === -1) throw new Error('Payment not found');
+  const original = payments[idx];
+  if (isEmiPayment(original) && original.paymentStatus === 'Payment Completed' && updates.paymentStatus === 'Payment Pending') {
+    throw new Error('A confirmed EMI payment cannot be reopened.');
+  }
   const now = createTimestamp();
-  payments[idx] = { ...payments[idx], ...updates, updatedAt: now };
+  payments[idx] = { ...original, ...updates, updatedAt: now };
+  payments[idx].paidAt = payments[idx].paymentStatus === 'Payment Completed' ? (updates.paidAt || original.paidAt || now) : '';
   save(KEYS.PAYMENTS, payments);
-  await sendToSheet({ action: 'update', sheetName: 'Payment', keyField: 'repairNo', keyValue: payments[idx].repairNo, data: payments[idx] });
+  await sendToSheet({ action: 'update', sheetName: 'Payment', keyField: isEmiPayment(original) ? 'id' : 'repairNo', keyValue: isEmiPayment(original) ? original.id : original.repairNo, data: mapPaymentToSheet(payments[idx], load(KEYS.CARS)) });
+  if (isEmiPayment(original)) {
+    const cars = load(KEYS.CARS);
+    const updated = applyEmiPayments(cars, payments).find(c => c.vehicleId === original.vehicleId);
+    const current = cars.find(c => c.vehicleId === original.vehicleId);
+    if (updated && updated !== current) await updateCar(updated.vehicleId, updated);
+    if (payments[idx].paymentStatus === 'Payment Completed' && original.paymentStatus !== 'Payment Completed') {
+      await sendEmiInstallmentPaid(payments[idx], updated || current);
+    }
+  } else if (payments[idx].paymentStatus === 'Payment Completed') {
+    const repairs = load(KEYS.REPAIRS);
+    const repair = repairs.find(r => r.repairNo === original.repairNo);
+    if (repair) {
+      repair.repairStatus = 'Payment Completed';
+      repair.updatedAt = now;
+      save(KEYS.REPAIRS, repairs);
+      await sendToSheet({ action: 'update', sheetName: 'FMS', keyField: 'Car Repair No.', keyValue: original.repairNo, data: mapRepairToSheet(repair) });
+    }
+  }
   return payments[idx];
 };
 

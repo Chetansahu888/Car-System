@@ -94,3 +94,34 @@ Aapke Google Sheet ke **"Login Page"** tab me ye columns live sync hote hain:
 > - **Sheet -> React:** Google Sheet me user add karein, password badle, ya kisi column me `Full` / `View` / `None` badle, React me bina refresh kiye automatic update ho jayega!
 > - **React -> Sheet:** User Management page me user banayein ya edit karein, wo turant Google Sheet me row add/update ho jayegi!
 
+
+
+## EMI vehicle linking update
+
+The frontend now sends Vehicle ID with each EMI record. Update the deployed Apps Script with the current google-apps-script/Code.gs, then use Deploy > Manage deployments > Edit > New version > Deploy. Keep the same Web App URL.
+
+On the next EMI save, the script adds a Vehicle ID header to row 6 after the existing columns and stores the vehicle reference on that EMI row. Existing A:L fields and other columns stay in place. Refresh the app and use Sync Sheet after deploying.
+
+Old sheets without Vehicle ID are supported only when there is exactly one unlinked EMI record and one unlinked EMI-enabled vehicle, or a previously known EMI number/registration identifies the record. Ambiguous records are left unlinked. For multiple unlinked loans, add a Vehicle ID column after the existing columns (header row 6), enter each verified vehicle ID on its EMI row, then sync. Never match CAR and EMI numbers by their numeric suffix.
+
+Run npm run test:emi to verify vehicle linking, legacy data, date conversion, zero values, and the save/sync flow without writing live data.
+
+
+## Monthly EMI completion and payment
+
+Active EMIs contains Active Pending EMI and Sent to Payment sub-tabs. Completing an installment sends it to Payment and writes its original submission timestamp to the matching EMI On Vehicle installment row's Actual column. It does not fill Emi Paid or increase the paid count. Payment confirmation fills Emi Paid and updates paid count and amounts once; the next installment then becomes available. Actual keeps the earlier submission timestamp. Paid EMI History shows confirmed installments, even while the rest of the loan remains active.
+
+Installment references use the loan number plus installment number, for example EMI-0001-0002. The Payment Form receives this reference, the bank and the monthly amount. An administrator can confirm the payment using Update Payment after verifying the transaction.
+
+EMI forms and completion actions are available only in Active EMIs > Active Pending EMI. Due Soon, All EMI Vehicles, Paid EMI History and Fleet Without EMI show details without Add/Edit/Submit actions, including in their details popup. All EMI Vehicles shows paid amounts, remaining balance, installment-based tenure progress and the next unpaid installment date, reconciled with confirmed EMI payments.
+
+Deploy the current Apps Script as a new version before using this shared workflow. The script appends missing Payment columns for sourceType, paymentNo, emiNo, installmentNo, dueDate and related fields while preserving existing columns. Existing repair payments continue to use their repair reference. Payment records are read back during sync, including on another browser.
+
+### Fixing a blank EMI submission Actual
+
+1. Replace the deployed Apps Script source with `google-apps-script/Code.gs`.
+2. In Apps Script choose **Deploy → Manage deployments → Edit → New version → Deploy**, keeping the existing Web App URL.
+3. Reload the updated app and click **Sync Sheet** on Vehicle on EMI. For a queued EMI with a blank Actual, sync sends `emi_installment_submitted` using the entry's original readyAt / creation timestamp. It never invents a new submission date on each refresh.
+4. In **EMI On Vehicle**, find the installment (for example `EMI-0001-0001`). With the screenshot's column layout, Q is Actual, O is Emi Paid, and P/R are Planned/Delay. Actual records sending the installment to Payment. Emi Paid remains empty while Payment Status is Payment Pending. Planned and Delay formulas are preserved.
+
+An unpaid legacy single-row loan can be expanded in place into its installment schedule by the submission handler; additional rows are appended without deleting the original formula row or another loan. A legacy loan already marked paid requires a reviewed schedule correction instead of an automatic rebuild. Existing nonblank Actual values are never overwritten. Since the browser sends Sheet writes with no-cors, receipt of a POST is not proof of a successful script execution; confirm the resulting row after deployment and sync.

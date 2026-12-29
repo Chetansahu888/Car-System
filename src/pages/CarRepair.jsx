@@ -1,5 +1,6 @@
 // pages/CarRepair.jsx
 import { useState, useEffect, useCallback } from 'react';
+import { useFirmName } from '../hooks/useFirmName';
 import { useNavigate } from 'react-router-dom';
 import { Wrench, Plus, Search, Edit2, Trash2, Eye, X, AlertTriangle, Shield, Store, ChevronRight, Car, FileText, CheckCircle, Building, User, HelpCircle, Hash, Lock } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -244,6 +245,7 @@ const RepairForm = ({ repair, cars, repairs, claims = [], onClose, onSaved }) =>
 
 // ─── Car Repair Main Component ────────────────────────────────────────────────
 const CarRepair = () => {
+  const getFirmName = useFirmName();
   const navigate = useNavigate();
   const [cars, setCars] = useState([]);
   const [repairs, setRepairs] = useState([]);
@@ -355,6 +357,7 @@ const CarRepair = () => {
             <table className="data-table">
               <thead>
                 <tr>
+                  <th scope="col" style={{ whiteSpace: 'nowrap' }}>Firm Name</th>
                   <th>Car Repair No.</th>
                   <th>Vehicle ID</th>
                   <th>Car Name</th>
@@ -372,6 +375,7 @@ const CarRepair = () => {
               <tbody>
                 {paged.map(repair => (
                   <tr key={repair.repairNo}>
+                    <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{getFirmName(repair)}</td>
                     <td><span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#059669' }}>{repair.repairNo}</span></td>
                     <td><span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#0f172a', background: '#f1f5f9', padding: '3px 8px', borderRadius: 6, fontSize: 12 }}>{repair.vehicleId || '—'}</span></td>
                     <td><div style={{ fontWeight: 700, color: '#0f172a' }}>{repair.carName}</div></td>

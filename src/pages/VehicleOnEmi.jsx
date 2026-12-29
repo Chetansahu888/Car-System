@@ -7,8 +7,9 @@ import {
   CheckCircle2, TrendingUp, Filter, X, Shield, ArrowUpRight, FileSpreadsheet
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { getCars, updateCar, onStoreUpdate, checkHasEmi, syncAllFromSheets } from '../store/dataStore';
-import { formatDate, today, calcEmiDetails } from '../utils/dateUtils';
+import { getCars, getPayments, completeEmiForPayment, updateCar, onStoreUpdate, checkHasEmi, hasEmiRecord, syncAllFromSheets } from '../store/dataStore';
+import { formatDate, calcEmiDetails } from '../utils/dateUtils';
+import { isEmiPayment, paymentReference, getPaymentHistory, applyEmiPayments } from '../utils/emiWorkflow';
 import { useAuth, PAGE_KEYS } from '../context/AuthContext';
 import { ITEMS_PER_PAGE } from '../constants';
 import Badge from '../components/ui/Badge';
@@ -181,14 +182,14 @@ const EmiDetailsModal = ({ car, onClose, onRecordPayment, onEditEmi, canEdit, is
             <Badge label={`Upcoming in ${emi.daysUntilNextEmi} Days`} variant="info" />
           ) : null}
 
-          {canEdit && !emi.isCompleted && (
+          {canEdit && !emi.isCompleted && !car.emiReadyForPayment && (
             <button
               type="button"
               className="btn btn-primary btn-sm"
               onClick={() => onRecordPayment(car)}
               style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}
             >
-              <CheckCircle2 size={15} /> Record Paid
+              <CheckCircle2 size={15} /> Complete EMI
             </button>
           )}
         </div>
@@ -594,12 +595,8 @@ const RecordPaymentModal = ({ car, onClose, onSaved }) => {
   const handleConfirm = async () => {
     setSubmitting(true);
     try {
-      await updateCar(car.vehicleId, {
-        paidEmis: newPaid,
-        lastEmiPaidDate: today(),
-        updatedAt: new Date().toISOString()
-      });
-      toast.success(`1 EMI payment recorded for ${car.vehicleId}! (Now ${newPaid} paid)`);
+      await completeEmiForPayment(car.vehicleId);
+      toast.success('EMI entry completed and sent to Payment.');
       onSaved();
       onClose();
     } catch (err) {
@@ -622,10 +619,10 @@ const RecordPaymentModal = ({ car, onClose, onSaved }) => {
           <CheckCircle2 size={26} />
         </div>
         <h4 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#0f172a' }}>
-          Record Monthly EMI Payment
+          Complete EMI Entry
         </h4>
         <p style={{ margin: '6px 0 0', fontSize: 13, color: '#64748b' }}>
-          Confirm payment of monthly installment for <strong>{car.carName}</strong> ({car.vehicleId}).
+          Send the next monthly installment to Payment for <strong>{car.carName}</strong> ({car.vehicleId}).
         </p>
       </div>
 
@@ -651,8 +648,8 @@ const RecordPaymentModal = ({ car, onClose, onSaved }) => {
           <span style={{ fontWeight: 700, color: '#0f172a' }}>{currentPaid} of {emi.totalEmis || '?'}</span>
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: 8, borderTop: '1px solid #e2e8f0', fontSize: 13 }}>
-          <span style={{ color: '#0f172a', fontWeight: 700 }}>After This Payment:</span>
-          <span style={{ fontWeight: 800, color: '#059669' }}>{newPaid} of {emi.totalEmis || '?'} paid</span>
+          <span style={{ color: '#0f172a', fontWeight: 700 }}>Installment to Process:</span>
+          <span style={{ fontWeight: 800, color: '#059669' }}>#{newPaid} of {emi.totalEmis || '?'}</span>
         </div>
       </div>
 
@@ -661,7 +658,7 @@ const RecordPaymentModal = ({ car, onClose, onSaved }) => {
           Cancel
         </button>
         <button type="button" className="btn btn-primary" onClick={handleConfirm} disabled={submitting}>
-          {submitting ? 'Recording...' : '✓ Confirm & Mark Paid'}
+          {submitting ? 'Completing...' : 'Complete & Send to Payment'}
         </button>
       </div>
     </div>
@@ -678,8 +675,12 @@ const VehicleOnEmi = () => {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState('active'); // 'active' | 'due_soon' | 'all' | 'completed' | 'without_emi'
+  const [emiSubTab, setEmiSubTab] = useState('pending');
+  const [emiPayments, setEmiPayments] = useState([]);
   const [bankFilter, setBankFilter] = useState('all');
   const [page, setPage] = useState(1);
+  const canManageEmi = canEdit && tab === 'active' && emiSubTab === 'pending';
+  const showPlannedDate = tab === 'active' && emiSubTab === 'pending';
 
   // Modals
   const [detailModalCar, setDetailModalCar] = useState(null);
@@ -688,8 +689,10 @@ const VehicleOnEmi = () => {
 
   const loadData = useCallback(async () => {
     setLoading(true);
-    const carList = await getCars();
-    setCars(carList);
+    const [carList, payments] = await Promise.all([getCars(), getPayments()]);
+    const entries = payments.filter(isEmiPayment);
+    setEmiPayments(entries);
+    setCars(applyEmiPayments(carList, entries).map(car => ({ ...car, emiReadyForPayment: entries.some(p => p.vehicleId === car.vehicleId && p.emiNo === car.emiNo && p.paymentStatus !== 'Payment Completed') })));
     setLoading(false);
   }, []);
 
@@ -708,7 +711,7 @@ const VehicleOnEmi = () => {
     let totalOutstanding = 0;
 
     cars.forEach(car => {
-      if (checkHasEmi(car)) {
+      if (hasEmiRecord(car)) {
         const emi = calcEmiDetails(car);
         if (!emi.isCompleted) {
           activeEmiCount++;
@@ -745,12 +748,12 @@ const VehicleOnEmi = () => {
   // Filtered cars
   const filteredCars = useMemo(() => {
     return cars.filter(car => {
-      const hasEmi = checkHasEmi(car);
+      const hasEmi = hasEmiRecord(car);
       const emi = hasEmi ? calcEmiDetails(car) : null;
 
       // Tab filtering
       if (tab === 'active') {
-        if (!hasEmi || emi?.isCompleted) return false;
+        if (!hasEmi || emi?.isCompleted || car.emiReadyForPayment) return false;
       } else if (tab === 'due_soon') {
         if (!hasEmi || emi?.isCompleted || (!emi?.isDueSoon && !emi?.isOverdue)) return false;
       } else if (tab === 'completed') {
@@ -771,6 +774,7 @@ const VehicleOnEmi = () => {
         const q = search.toLowerCase();
         const match =
           car.vehicleId?.toLowerCase().includes(q) ||
+          car.emiNo?.toLowerCase().includes(q) ||
           car.carName?.toLowerCase().includes(q) ||
           car.registrationNo?.toLowerCase().includes(q) ||
           car.hypothecationBank?.toLowerCase().includes(q) ||
@@ -783,7 +787,14 @@ const VehicleOnEmi = () => {
     });
   }, [cars, tab, bankFilter, search]);
 
-  const totalPages = Math.ceil(filteredCars.length / ITEMS_PER_PAGE);
+  const paidEmiEntries = getPaymentHistory(emiPayments);
+  const showingPaidHistory = tab === 'completed';
+  const completedEntries = (showingPaidHistory ? paidEmiEntries : emiPayments).filter(entry => {
+    const q = search.trim().toLowerCase();
+    return (bankFilter === 'all' || entry.garageName === bankFilter) && (!q || [entry.vehicleId, entry.vehicleName, entry.paymentNo, entry.garageName, entry.firmName].some(value => String(value || '').toLowerCase().includes(q)));
+  });
+  const showingCompleted = showingPaidHistory || (tab === 'active' && emiSubTab === 'completed');
+  const totalPages = Math.ceil((showingCompleted ? completedEntries.length : filteredCars.length) / ITEMS_PER_PAGE);
   const pagedCars = filteredCars.slice((page - 1) * ITEMS_PER_PAGE, page * ITEMS_PER_PAGE);
 
   return (
@@ -827,13 +838,13 @@ const VehicleOnEmi = () => {
           >
             <RefreshCw size={14} /> Refresh
           </button>
-          {canEdit && (
+          {canManageEmi && (
             <button
               className="btn btn-primary"
               onClick={() => navigate('/purchase-car')}
               title="Add or Manage vehicles"
             >
-              <Plus size={15} /> + Add / Link Vehicle
+              <Plus size={15} /> Add / Link Vehicle
             </button>
           )}
         </div>
@@ -893,13 +904,13 @@ const VehicleOnEmi = () => {
           {[
             { key: 'active', label: 'Active EMIs', count: fleetStats.activeEmiCount },
             { key: 'due_soon', label: 'Due Soon (≤ 7 Days)', count: fleetStats.dueSoonCount, isAlert: fleetStats.dueSoonCount > 0 },
-            { key: 'all', label: 'All EMI Vehicles', count: cars.filter(c => checkHasEmi(c)).length },
-            { key: 'completed', label: 'Completed Loans', count: cars.filter(c => checkHasEmi(c) && calcEmiDetails(c).isCompleted).length },
-            { key: 'without_emi', label: 'Fleet Without EMI', count: cars.filter(c => !checkHasEmi(c)).length },
+            { key: 'all', label: 'All EMI Vehicles', count: cars.filter(c => hasEmiRecord(c)).length },
+            { key: 'completed', label: 'Paid EMI History', count: paidEmiEntries.length },
+            { key: 'without_emi', label: 'Fleet Without EMI', count: cars.filter(c => !hasEmiRecord(c)).length },
           ].map(t => (
             <button
               key={t.key}
-              onClick={() => { setTab(t.key); setPage(1); }}
+              onClick={() => { setTab(t.key); setPage(1); setDetailModalCar(null); setEditModalCar(null); setPayModalCar(null); }}
               style={{
                 padding: '14px 18px',
                 border: 'none',
@@ -931,6 +942,18 @@ const VehicleOnEmi = () => {
           ))}
         </div>
 
+        {tab === 'active' && (
+          <div role="tablist" aria-label="Active EMI workflow" style={{ display: 'flex', gap: 8, padding: '14px 20px', borderBottom: '1px solid #e2e8f0' }}>
+            {[{ key: 'pending', label: 'Active Pending EMI' }, { key: 'completed', label: 'Sent to Payment' }].map(item => (
+              <button key={item.key} type="button" role="tab" aria-selected={emiSubTab === item.key}
+                className={emiSubTab === item.key ? 'btn btn-primary btn-sm' : 'btn btn-outline btn-sm'}
+                onClick={() => { setEmiSubTab(item.key); setPage(1); setDetailModalCar(null); setEditModalCar(null); setPayModalCar(null); }}>
+                {item.label} ({item.key === 'pending' ? cars.filter(c => hasEmiRecord(c) && !calcEmiDetails(c).isCompleted && !c.emiReadyForPayment).length : emiPayments.length})
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Toolbar: Search & Bank Filter */}
         <div style={{
           padding: '16px 20px',
@@ -947,7 +970,7 @@ const VehicleOnEmi = () => {
               <input
                 type="text"
                 className="form-input"
-                placeholder="Search Vehicle ID, car name, reg no, bank..."
+                placeholder="Search EMI no, vehicle ID, car name, reg no, bank..."
                 value={search}
                 onChange={e => { setSearch(e.target.value); setPage(1); }}
                 style={{ paddingLeft: 34, height: 38 }}
@@ -979,7 +1002,7 @@ const VehicleOnEmi = () => {
           </div>
 
           <div style={{ fontSize: 12.5, color: '#64748b', fontWeight: 600 }}>
-            Showing <strong>{filteredCars.length}</strong> vehicle{filteredCars.length === 1 ? '' : 's'}
+            Showing <strong>{showingCompleted ? completedEntries.length : filteredCars.length}</strong> {showingCompleted ? 'entries' : 'vehicles'}
           </div>
         </div>
 
@@ -989,24 +1012,40 @@ const VehicleOnEmi = () => {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '60px 0' }}>
               <SpeedingCarLoader size="medium" />
             </div>
+          ) : showingCompleted ? (
+            completedEntries.length === 0 ? <EmptyState icon={CheckCircle2}
+              title={showingPaidHistory ? 'No confirmed EMI payments' : 'No completed EMI entries'}
+              message={showingPaidHistory ? 'EMI entries confirmed in Payment History will appear here.' : 'Complete an EMI entry from Active Pending EMI to send it to Payment.'} /> :
+            <table className="data-table">
+              <thead><tr><th>Firm Name</th><th>EMI No</th><th>Payment Reference</th><th>Vehicle</th><th>Bank</th><th>Installment</th><th>Due Date</th><th>Amount</th><th>Payment Status</th>{showingPaidHistory && <th>Paid At</th>}{showingPaidHistory && <th>Remarks / UTR</th>}<th>Action</th></tr></thead>
+              <tbody>{completedEntries.slice((page - 1) * ITEMS_PER_PAGE, page * ITEMS_PER_PAGE).map(entry => (
+                <tr key={entry.id}>
+                  <td>{entry.firmName || '—'}</td><td style={{ whiteSpace: 'nowrap', fontFamily: 'monospace', fontWeight: 700 }}>{entry.emiNo || '—'}</td><td>{paymentReference(entry)}</td>
+                  <td>{entry.vehicleName}<div>{entry.vehicleId}</div></td><td>{entry.garageName}</td>
+                  <td>#{entry.installmentNo}</td><td>{formatDate(entry.dueDate)}</td>
+                  <td>₹{Number(entry.billAmount).toLocaleString('en-IN')}</td>
+                  <td><Badge label={entry.paymentStatus} variant={entry.paymentStatus === 'Payment Completed' ? 'success' : 'warning'} /></td>
+                  {showingPaidHistory && <td>{formatDate(entry.paymentDate || entry.paidAt)}</td>}
+                  {showingPaidHistory && <td>{entry.notes || '—'}</td>}
+                  <td><button type="button" className="btn btn-outline btn-sm" onClick={() => navigate('/payment')}>Open Payment</button></td>
+                </tr>
+              ))}</tbody>
+            </table>
           ) : pagedCars.length === 0 ? (
             <div style={{ padding: '40px 20px' }}>
               <EmptyState
                 icon={Clock}
                 title="No vehicles found"
                 message={search ? 'No vehicles match your search query.' : tab === 'due_soon' ? 'Great! No vehicle EMI payments due in the next 7 days.' : 'No vehicles in this filter view.'}
-                action={canEdit && tab === 'without_emi' ? (
-                  <button className="btn btn-primary" onClick={() => navigate('/purchase-car')}>
-                    Go to Purchase Car
-                  </button>
-                ) : null}
               />
             </div>
           ) : (
             <table className="data-table">
               <thead>
                 <tr>
+                  <th scope="col" style={{ whiteSpace: 'nowrap' }}>Firm Name</th>
                   <th>Vehicle ID</th>
+                  <th>EMI No</th>
                   <th>Car Name</th>
                   <th>Reg. No.</th>
                   <th>Hypothecation Bank</th>
@@ -1016,21 +1055,26 @@ const VehicleOnEmi = () => {
                   <th>Balance Left</th>
                   <th>Tenure Progress</th>
                   <th style={{ minWidth: 160 }}>Next EMI Date</th>
-                  <th style={{ textAlign: 'center', minWidth: 130 }}>Action Button</th>
+                  {showPlannedDate && <th style={{ whiteSpace: 'nowrap' }}>Planned Date</th>}
+                  <th style={{ textAlign: 'center', minWidth: 130 }}>{canManageEmi ? 'Action' : 'Details'}</th>
                 </tr>
               </thead>
               <tbody>
                 {pagedCars.map(car => {
-                  const hasEmi = checkHasEmi(car);
+                  const hasEmi = hasEmiRecord(car);
                   const emi = hasEmi ? calcEmiDetails(car) : null;
-                  const pct = emi && emi.loanAmount > 0 ? Math.min(100, Math.round((emi.paidAmount / emi.loanAmount) * 100)) : 0;
+                  const pct = emi && emi.totalEmis > 0 ? Math.min(100, Math.round((emi.paidEmis / emi.totalEmis) * 100)) : 0;
 
                   return (
                     <tr key={car.vehicleId}>
+                      <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{car.firmName || '—'}</td>
                       <td>
                         <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#059669' }}>
                           {car.vehicleId}
                         </span>
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap', fontFamily: 'monospace', fontWeight: 700, color: '#059669' }}>
+                        {car.emiNo || '—'}
                       </td>
                       <td>
                         <div style={{ fontWeight: 700, color: '#0f172a' }}>{car.carName}</div>
@@ -1110,6 +1154,11 @@ const VehicleOnEmi = () => {
                           <Badge label="No EMI" variant="default" />
                         )}
                       </td>
+                      {showPlannedDate && (
+                        <td style={{ whiteSpace: 'nowrap', fontWeight: 700, color: '#0f172a' }}>
+                          {car.emiPlannedDate ? formatDate(car.emiPlannedDate) : '—'}
+                        </td>
+                      )}
                       <td style={{ textAlign: 'center' }}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                           {hasEmi ? (
@@ -1136,11 +1185,11 @@ const VehicleOnEmi = () => {
                               </button>
 
                               {/* Pay / Record EMI Button */}
-                              {canEdit && !emi?.isCompleted && (
+                              {canManageEmi && !emi?.isCompleted && !car.emiReadyForPayment && (
                                 <button
                                   type="button"
                                   className="btn btn-primary btn-xs"
-                                  title="Mark this month EMI paid"
+                                  title="Complete this EMI entry and send to Payment"
                                   onClick={() => setPayModalCar(car)}
                                   style={{
                                     padding: '4px 8px',
@@ -1151,12 +1200,12 @@ const VehicleOnEmi = () => {
                                     gap: 4
                                   }}
                                 >
-                                  <CheckCircle2 size={13} /> Pay
+                                  <CheckCircle2 size={13} /> Complete
                                 </button>
                               )}
 
                               {/* Edit EMI Button */}
-                              {isAdmin && (
+                              {canManageEmi && isAdmin && (
                                 <button
                                   type="button"
                                   className="btn btn-ghost btn-xs"
@@ -1177,7 +1226,7 @@ const VehicleOnEmi = () => {
                               )}
                             </>
                           ) : (
-                            canEdit && (
+                            canManageEmi && (
                               <button
                                 type="button"
                                 className="btn btn-outline btn-xs"
@@ -1223,21 +1272,23 @@ const VehicleOnEmi = () => {
             car={detailModalCar}
             onClose={() => setDetailModalCar(null)}
             onRecordPayment={(car) => {
+              if (!canManageEmi) return;
               setDetailModalCar(null);
               setPayModalCar(car);
             }}
             onEditEmi={(car) => {
+              if (!canManageEmi || !isAdmin) return;
               setDetailModalCar(null);
               setEditModalCar(car);
             }}
-            canEdit={canEdit}
-            isAdmin={isAdmin}
+            canEdit={canManageEmi}
+            isAdmin={canManageEmi && isAdmin}
           />
         </Modal>
       )}
 
       {/* 2. Edit Modal */}
-      {editModalCar && (
+      {canManageEmi && isAdmin && editModalCar && (
         <Modal
           isOpen={true}
           title={`Edit EMI Details — ${editModalCar.carName} (${editModalCar.vehicleId})`}
@@ -1253,17 +1304,17 @@ const VehicleOnEmi = () => {
       )}
 
       {/* 3. Record Payment Modal */}
-      {payModalCar && (
+      {canManageEmi && payModalCar && (
         <Modal
           isOpen={true}
-          title="Record Monthly EMI Payment"
+          title="Complete EMI Entry"
           onClose={() => setPayModalCar(null)}
           maxWidth="460px"
         >
           <RecordPaymentModal
             car={payModalCar}
             onClose={() => setPayModalCar(null)}
-            onSaved={loadData}
+            onSaved={() => { setTab('active'); setEmiSubTab('completed'); setPage(1); loadData(); }}
           />
         </Modal>
       )}

@@ -12,6 +12,7 @@ import Modal from '../components/ui/Modal';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
 import Badge from '../components/ui/Badge';
 import EmptyState from '../components/ui/EmptyState';
+import WorkflowGuide from '../components/shared/WorkflowGuide';
 
 const EMPTY_USER = {
   name: '',
@@ -373,7 +374,7 @@ export default function UserManagement() {
                             borderRadius: 8,
                             border: '1px solid #bbf7d0',
                           }}>
-                            Full Access to all 9 Modules
+                            Full Access to all {PAGE_CONFIG.length} Modules
                           </span>
                         ) : (
                           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -465,6 +466,8 @@ export default function UserManagement() {
           )}
         </div>
       </div>
+
+      <WorkflowGuide />
 
       {/* User Add / Edit Modal */}
       {modal && (

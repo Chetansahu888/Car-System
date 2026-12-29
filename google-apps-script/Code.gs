@@ -48,7 +48,7 @@ function findHeaderRowInfo(sheet) {
   if (sName.includes('accident')) {
     const lastCol = Math.max(sheet.getLastColumn(), 35);
     const r6 = sheet.getRange(6, 1, 1, lastCol).getValues()[0];
-    return { headerRowIndex: 6, headers: r6 };
+    return { headerRowIndex: 6, headers: ensureClaimStage4Headers(sheet, r6) };
   }
 
   // "EMI On Vehicle" sheet explicitly uses Row 6 as the header row (data starts at Row 7)
@@ -230,8 +230,8 @@ function doPost(e) {
     if ((action === 'sync_all_users' || action === 'init_login_sheet') && (sheetName.toLowerCase().includes('login') || sheetName.toLowerCase().includes('user'))) {
       const LOGIN_HEADERS = [
         'Timestamp', 'Name', 'User', 'Password', 'Role', 'Department',
-        'Dashboard', 'Purchase Car', 'Challan', 'Fastag', 'Insurance', 'Car Repair',
-        'Accident / Claims', 'Vendor Offers', 'Approvals', 'Delivery Of Car', 'Payment'
+        'Dashboard', 'Purchase Car', 'Vehicle on EMI', 'Challan', 'Fastag', 'Insurance', 'Car Repair',
+        'Accident / Claims', 'Vendor Offers', 'Approvals', 'Delivery Of Car', 'Payment', 'Car Report'
       ];
       const userList = Array.isArray(data) ? data : (body.users || (data ? [data] : []));
       sheet.clear();
@@ -265,6 +265,9 @@ function doPost(e) {
       });
     }
 
+    if (sheet.getName().trim().toLowerCase() === 'payment' && (action === 'add' || action === 'update')) {
+      ensurePaymentColumns(sheet, data);
+    }
     const { headerRowIndex, headers } = findHeaderRowInfo(sheet);
     const processedData = convertAllBase64ToDriveUrls(data) || {};
 
@@ -280,6 +283,21 @@ function doPost(e) {
     const isEmi = sName.includes('emi');
     const isInsuranceRenewal = sName.includes('renewal');
     const isInsurance = sName.includes('insurance') && !isInsuranceRenewal;
+
+    // ─── SPECIAL 0.8: "EMI On Vehicle" = ONE ROW PER INSTALLMENT ───
+    // EMI No per row is unique: <loan>-<installment> (EMI-0001-0001 ... EMI-0001-0048).
+    if (isEmi && (action === 'add' || action === 'update' || action === 'insert' || !action)) {
+      return createJsonResponse(upsertEmiLoan(sheet, headerRowIndex, headers, processedData));
+    }
+    if (isEmi && action === 'emi_installment_paid') {
+      return createJsonResponse(markEmiInstallmentPaid(sheet, headerRowIndex, headers, processedData));
+    }
+    if (isEmi && action === 'emi_installment_submitted') {
+      return createJsonResponse(markEmiInstallmentSubmitted(sheet, headerRowIndex, headers, processedData));
+    }
+    if (isEmi && action === 'delete') {
+      return createJsonResponse(deleteEmiLoanRows(sheet, headerRowIndex, headers, keyField, keyValue));
+    }
 
     // ─── SPECIAL 1: SUBMIT VENDOR OFFER TO FMS ───
     // Col K: Actual 1 | Col M: Photo | Col N: Insurance | Col O: Types | Col P: Garage Name | Col Q: Expected Date
@@ -394,6 +412,9 @@ function doPost(e) {
 
         // Col T (Delay 2 / Col 20) is NEVER touched (Formula stays intact!)
 
+        const approvalStatusCol = headers.findIndex(h => normalizeKey(h) === 'approvalstatus') + 1;
+        if (approvalStatusCol > 0) sheet.getRange(targetRowIndex, approvalStatusCol).setValue('Approved');
+
         return createJsonResponse({
           status: 'success',
           action: 'approval_updated',
@@ -402,6 +423,24 @@ function doPost(e) {
           data: processedData
         });
       }
+    }
+
+    // ─── SPECIAL 2b: REJECT VENDOR OFFER IN FMS ───
+    // Writes "Approval Status" / "Rejection Reason" (added at the end of the header row if missing).
+    // Actual 2 and every Planned / Delay formula are left untouched.
+    if (isFMS && action === 'submit_rejection') {
+      const allRows = sheet.getDataRange().getValues();
+      const repairNoToFind = String(keyValue || processedData['Car Repair No.'] || '').trim().toLowerCase();
+      let targetRowIndex = -1;
+      for (let r = headerRowIndex; r < allRows.length; r++) {
+        if (String(allRows[r][1]).trim().toLowerCase() === repairNoToFind) { targetRowIndex = r + 1; break; }
+      }
+      if (targetRowIndex === -1) return createJsonResponse({ status: 'error', message: 'Repair not found in FMS' });
+      const statusCol = ensureHeaderColumn(sheet, headerRowIndex, 'Approval Status');
+      const reasonCol = ensureHeaderColumn(sheet, headerRowIndex, 'Rejection Reason');
+      sheet.getRange(targetRowIndex, statusCol).setValue('Rejected');
+      sheet.getRange(targetRowIndex, reasonCol).setValue(processedData['Rejection Reason'] || '');
+      return createJsonResponse({ status: 'success', action: 'rejection_recorded', row: targetRowIndex });
     }
 
     // ─── SPECIAL 3: SUBMIT DELIVERY OF CAR TO FMS ───
@@ -576,7 +615,7 @@ function doPost(e) {
           if (normH.indexOf('planned') !== -1 || normH.indexOf('delay') !== -1) continue;
 
           // For Actual columns (Actual 1, Actual 2, etc.): only write when explicitly sent by client
-          if (normH === 'actual' || normH === 'actual1' || normH === 'actual2') {
+          if (normH === 'actual' || normH === 'actual1' || normH === 'actual2' || normH === 'actual3') {
             const actVal = findValueByHeader(processedData, headerName);
             if (actVal) sheet.getRange(insertRowIndex, c).setValue(actVal);
             continue;
@@ -589,29 +628,6 @@ function doPost(e) {
         }
 
         return createJsonResponse({ status: 'success', action: 'added', row: insertRowIndex, data: processedData });
-      } else if (isEmi) {
-        // 🔒 STRICTLY WRITE COLUMNS A TO L (1 to 12) FOR "EMI On Vehicle" (Data starting at Row 7)
-        let emiNoVal = findValueByHeader(processedData, 'EMI No') || processedData['emiNo'] || '';
-        if (!emiNoVal) {
-          emiNoVal = generateNextEmiNo(sheet, headerRowIndex);
-        }
-
-        const emi12Values = [
-          findValueByHeader(processedData, 'Timestamps') || findValueByHeader(processedData, 'Timestamp') || formatCustomTimestamp(),
-          emiNoVal,
-          findValueByHeader(processedData, 'HYPOTHICATION BANK') || '',
-          findValueByHeader(processedData, 'Total Loan Amount (₹)') || '',
-          findValueByHeader(processedData, 'Monthly EMI Amount (₹)') || '',
-          findValueByHeader(processedData, 'EMI Start Date') || '',
-          findValueByHeader(processedData, 'Last EMI Date') || '',
-          findValueByHeader(processedData, 'DATE OF RELEASE OF HYPOTHICATION') || '',
-          findValueByHeader(processedData, 'Total Tenure (Months / Total EMIs)') || '',
-          findValueByHeader(processedData, 'EMIs Paid So Far (Count)') || '',
-          findValueByHeader(processedData, 'Amount Paid So Far (₹) (अब तक पे किया)') || '',
-          findValueByHeader(processedData, 'Remaining Balance to Pay (₹) (बाकी है)') || ''
-        ];
-        sheet.getRange(insertRowIndex, 1, 1, 12).setValues([emi12Values]);
-        return createJsonResponse({ status: 'success', action: 'added', row: insertRowIndex, emiNo: emiNoVal, data: processedData });
       } else if (isInsuranceRenewal) {
         // 🔒 "Insurance Renewal" Sheet — 49 Column Layout with Type Of Cover and Policy End Date
         // 🔒 Can accept a single row object OR an array of row objects (one row per renewed cover with same Renewal ID)
@@ -830,7 +846,7 @@ function doPost(e) {
           if (normH.indexOf('planned') !== -1 || normH.indexOf('delay') !== -1) continue;
 
           // For Actual columns (Actual 1, Actual 2, etc.): only write when explicitly sent by client
-          if (normH === 'actual' || normH === 'actual1' || normH === 'actual2') {
+          if (normH === 'actual' || normH === 'actual1' || normH === 'actual2' || normH === 'actual3') {
             const actVal = findValueByHeader(processedData, headerName);
             if (actVal) sheet.getRange(targetRowIndex, c).setValue(actVal);
             continue;
@@ -842,24 +858,6 @@ function doPost(e) {
           }
         }
 
-        return createJsonResponse({ status: 'success', action: 'updated', row: targetRowIndex, data: processedData });
-      } else if (isEmi) {
-        const existingRowData = allRows[targetRowIndex - 1];
-        const emi12Values = [
-          findValueByHeader(processedData, 'Timestamps') || findValueByHeader(processedData, 'Timestamp') || existingRowData[0] || formatCustomTimestamp(),
-          findValueByHeader(processedData, 'EMI No') || existingRowData[1] || '',
-          findValueByHeader(processedData, 'HYPOTHICATION BANK') !== undefined ? findValueByHeader(processedData, 'HYPOTHICATION BANK') : (existingRowData[2] || ''),
-          findValueByHeader(processedData, 'Total Loan Amount (₹)') !== undefined ? findValueByHeader(processedData, 'Total Loan Amount (₹)') : (existingRowData[3] || ''),
-          findValueByHeader(processedData, 'Monthly EMI Amount (₹)') !== undefined ? findValueByHeader(processedData, 'Monthly EMI Amount (₹)') : (existingRowData[4] || ''),
-          findValueByHeader(processedData, 'EMI Start Date') !== undefined ? findValueByHeader(processedData, 'EMI Start Date') : (existingRowData[5] || ''),
-          findValueByHeader(processedData, 'Last EMI Date') !== undefined ? findValueByHeader(processedData, 'Last EMI Date') : (existingRowData[6] || ''),
-          findValueByHeader(processedData, 'DATE OF RELEASE OF HYPOTHICATION') !== undefined ? findValueByHeader(processedData, 'DATE OF RELEASE OF HYPOTHICATION') : (existingRowData[7] || ''),
-          findValueByHeader(processedData, 'Total Tenure (Months / Total EMIs)') !== undefined ? findValueByHeader(processedData, 'Total Tenure (Months / Total EMIs)') : (existingRowData[8] || ''),
-          findValueByHeader(processedData, 'EMIs Paid So Far (Count)') !== undefined ? findValueByHeader(processedData, 'EMIs Paid So Far (Count)') : (existingRowData[9] || ''),
-          findValueByHeader(processedData, 'Amount Paid So Far (₹) (अब तक पे किया)') !== undefined ? findValueByHeader(processedData, 'Amount Paid So Far (₹) (अब तक पे किया)') : (existingRowData[10] || ''),
-          findValueByHeader(processedData, 'Remaining Balance to Pay (₹) (बाकी है)') !== undefined ? findValueByHeader(processedData, 'Remaining Balance to Pay (₹) (बाकी है)') : (existingRowData[11] || '')
-        ];
-        sheet.getRange(targetRowIndex, 1, 1, 12).setValues([emi12Values]);
         return createJsonResponse({ status: 'success', action: 'updated', row: targetRowIndex, data: processedData });
       } else {
         const existingRowData = allRows[targetRowIndex - 1];
@@ -889,14 +887,10 @@ function doPost(e) {
       if (headerColIndex !== -1) {
         for (let r = headerRowIndex; r < allRows.length; r++) {
           if (String(allRows[r][headerColIndex]).trim().toLowerCase() === String(keyValue).trim().toLowerCase()) {
-            if (isFMS) {
-              sheet.getRange(r + 1, 1, 1, Math.max(sheet.getLastColumn(), 35)).clearContent();
-            } else if (isAccidentClaims) {
-              sheet.getRange(r + 1, 1, 1, 8).clearContent();
-              sheet.getRange(r + 1, 10).clearContent();
-              if (sheet.getLastColumn() >= 12) {
-                sheet.getRange(r + 1, 12, 1, sheet.getLastColumn() - 11).clearContent();
-              }
+            if (isFMS || isAccidentClaims) {
+              // Clear the data but keep the row's Planned / Delay formulas, so a new entry that
+              // reuses this empty row still gets its Planned dates.
+              clearRowKeepingFormulas(sheet, r + 1, headers);
             } else {
               sheet.deleteRow(r + 1);
             }
@@ -1003,23 +997,363 @@ function convertAllBase64ToDriveUrls(dataObj) {
   return result;
 }
 
-function generateNextEmiNo(sheet, headerRowIndex) {
-  try {
-    const allRows = sheet.getDataRange().getValues();
-    let maxNum = 0;
-    const startRow = Math.max(headerRowIndex, 1);
-    for (let r = startRow; r < allRows.length; r++) {
-      const val = String(allRows[r][1] || '').trim(); // Col B is EMI No
-      const match = val.replace(/[^0-9]/g, '');
-      const num = parseInt(match, 10);
-      if (!isNaN(num) && num > maxNum) {
-        maxNum = num;
-      }
-    }
-    return 'EMI-' + String(maxNum + 1).padStart(4, '0');
-  } catch (err) {
-    return 'EMI-' + String(Date.now()).slice(-4);
+function ensurePaymentColumns(sheet, data) {
+  if (!data || Array.isArray(data)) return;
+  const info = findHeaderRowInfo(sheet);
+  const headers = info.headers.slice();
+  let column = sheet.getLastColumn();
+  Object.keys(data).filter(key => key !== '_row').forEach(key => {
+    if (headers.some(header => normalizeKey(header) === normalizeKey(key))) return;
+    column++;
+    if (column > sheet.getMaxColumns()) sheet.insertColumnsAfter(sheet.getMaxColumns(), column - sheet.getMaxColumns());
+    sheet.getRange(info.headerRowIndex, column).setValue(key);
+    headers.push(key);
+  });
+}
+
+// Clears every cell in a row except formulas and Planned / Delay columns.
+function clearRowKeepingFormulas(sheet, rowIndex, headers) {
+  const lastCol = sheet.getLastColumn();
+  const formulas = sheet.getRange(rowIndex, 1, 1, lastCol).getFormulas()[0];
+  for (let c = 0; c < lastCol; c++) {
+    const h = normalizeKey(headers[c] || '');
+    if (formulas[c] || h.indexOf('planned') !== -1 || h.indexOf('delay') !== -1) continue;
+    sheet.getRange(rowIndex, c + 1).clearContent();
   }
+}
+
+// Returns the 1-based column of a header, appending it after the last column when it does not exist yet.
+function ensureHeaderColumn(sheet, headerRowIndex, name) {
+  const lastCol = sheet.getLastColumn();
+  const headers = sheet.getRange(headerRowIndex, 1, 1, lastCol).getValues()[0];
+  const found = headers.findIndex(h => normalizeKey(h) === normalizeKey(name));
+  if (found !== -1) return found + 1;
+  const col = lastCol + 1;
+  if (col > sheet.getMaxColumns()) sheet.insertColumnsAfter(sheet.getMaxColumns(), col - sheet.getMaxColumns());
+  sheet.getRange(headerRowIndex, col).setValue(name);
+  return col;
+}
+
+// ─── EMI INSTALLMENT SCHEDULE HELPERS ─────────────────────────────────────────
+// "EMI On Vehicle" keeps one row per installment. Column "EMI No" is unique per row:
+// <loan>-<installment>, e.g. EMI-0001-0001 ... EMI-0001-0048 for a 48-month loan.
+
+// Loan part of an EMI No: "EMI-0001-0003" -> "EMI-0001", "EMI-0001" -> "EMI-0001".
+function emiLoanNo(value) {
+  const m = String(value || '').trim().toUpperCase().match(/^(EMI-\d+)/);
+  return m ? m[1] : String(value || '').trim().toUpperCase();
+}
+
+function pad4(n) { return String(n).padStart(4, '0'); }
+
+function toDateObj(value) {
+  if (value instanceof Date) return isNaN(value.getTime()) ? null : value;
+  const s = String(value || '').trim();
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) return new Date(+m[3], +m[1] - 1, +m[2]);
+  return null;
+}
+
+// Same rule as date-fns addMonths used by the app: the day is clamped to the month's last day.
+function addMonthsClamped(date, months) {
+  const target = new Date(date.getFullYear(), date.getMonth() + months, 1);
+  const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+  target.setDate(Math.min(date.getDate(), lastDay));
+  return target;
+}
+
+function ymd(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return y + '-' + m + '-' + d;
+}
+
+function emiCol(headers, name) {
+  const key = normalizeKey(name);
+  return headers.findIndex(h => normalizeKey(h) === key);
+}
+
+// Planned / Delay are sheet formulas (ARRAYFORMULA) and are never written.
+function isEmiFormulaCol(normH) { return normH.indexOf('planned') !== -1 || normH.indexOf('delay') !== -1; }
+// Columns that belong to one installment row (not copied when the loan details change).
+const EMI_ROW_COLS = ['emino', 'nextemidate', 'emipaid', 'actual', 'timestamps', 'timestamp'];
+
+function emiLoanRows(sheet, headerRowIndex, headers, loanNo) {
+  const col = emiCol(headers, 'EMI No');
+  const lastRow = sheet.getLastRow();
+  if (col === -1 || lastRow <= headerRowIndex) return [];
+  const values = sheet.getRange(headerRowIndex + 1, 1, lastRow - headerRowIndex, headers.length).getValues();
+  const out = [];
+  values.forEach((row, i) => {
+    if (String(row[col]).trim() && emiLoanNo(row[col]) === loanNo) out.push({ rowIndex: headerRowIndex + 1 + i, values: row });
+  });
+  return out;
+}
+
+// Next loan number: highest EMI-NNNN in the sheet + 1 (installment suffixes are ignored).
+function generateNextEmiNo(sheet, headerRowIndex) {
+  const headers = findHeaderRowInfo(sheet).headers;
+  const col = emiCol(headers, 'EMI No') === -1 ? 1 : emiCol(headers, 'EMI No');
+  const lastRow = sheet.getLastRow();
+  let maxNum = 0;
+  if (lastRow > headerRowIndex) {
+    sheet.getRange(headerRowIndex + 1, col + 1, lastRow - headerRowIndex, 1).getValues().forEach(r => {
+      const m = String(r[0]).trim().toUpperCase().match(/^EMI-(\d+)/);
+      if (m) maxNum = Math.max(maxNum, parseInt(m[1], 10));
+    });
+  }
+  return 'EMI-' + pad4(maxNum + 1);
+}
+
+// Writes rows block by block of adjacent non-formula columns, so Planned / Delay stay untouched.
+function writeEmiBlock(sheet, startRow, headers, rows) {
+  if (!rows.length) return;
+  let c = 0;
+  while (c < headers.length) {
+    if (!headers[c] || isEmiFormulaCol(normalizeKey(headers[c]))) { c++; continue; }
+    let end = c;
+    while (end + 1 < headers.length && headers[end + 1] && !isEmiFormulaCol(normalizeKey(headers[end + 1]))) end++;
+    sheet.getRange(startRow, c + 1, rows.length, end - c + 1).setValues(rows.map(r => r.slice(c, end + 1)));
+    c = end + 1;
+  }
+}
+
+function buildEmiScheduleRows(headers, data, loanNo) {
+  const tenure = Math.min(Math.max(parseInt(findValueByHeader(data, 'Total Tenure (Months / Total EMIs)'), 10) || 1, 1), 600);
+  const start = toDateObj(findValueByHeader(data, 'EMI Start Date'));
+  const ts = findValueByHeader(data, 'Timestamps') || findValueByHeader(data, 'Timestamp') || formatCustomTimestamp();
+  const rows = [];
+  for (let i = 0; i < tenure; i++) {
+    rows.push(headers.map(h => {
+      const n = normalizeKey(h);
+      if (!h || isEmiFormulaCol(n)) return '';
+      if (n === 'emino') return loanNo + '-' + pad4(i + 1);
+      if (n === 'nextemidate') return start ? ymd(addMonthsClamped(start, i)) : '';
+      if (n === 'emipaid' || n === 'actual') return '';
+      if (n === 'timestamps' || n === 'timestamp') return ts;
+      const v = findValueByHeader(data, h);
+      return v === undefined || v === null ? '' : formatValueForSheet(v);
+    }));
+  }
+  return rows;
+}
+
+function appendEmiSchedule(sheet, headerRowIndex, headers, data, loanNo) {
+  const rows = buildEmiScheduleRows(headers, data, loanNo);
+  // first row after the last used EMI No
+  const col = emiCol(headers, 'EMI No');
+  let startRow = headerRowIndex + 1;
+  const lastRow = sheet.getLastRow();
+  if (lastRow > headerRowIndex && col !== -1) {
+    const vals = sheet.getRange(headerRowIndex + 1, col + 1, lastRow - headerRowIndex, 1).getValues();
+    for (let i = vals.length - 1; i >= 0; i--) {
+      if (String(vals[i][0]).trim()) { startRow = headerRowIndex + 2 + i; break; }
+    }
+  }
+  const needed = startRow + rows.length - 1;
+  if (needed > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), needed - sheet.getMaxRows());
+  writeEmiBlock(sheet, startRow, headers, rows);
+  return { firstRow: startRow, count: rows.length };
+}
+
+function deleteRowsBottomUp(sheet, rowIndexes) {
+  rowIndexes.slice().sort((a, b) => b - a).forEach(r => sheet.deleteRow(r));
+}
+
+// Adds a new loan (one row per installment) or updates an existing loan's details on all its rows.
+function upsertEmiLoan(sheet, headerRowIndex, headers, data) {
+  let loanNo = emiLoanNo(findValueByHeader(data, 'EMI No') || data['emiNo'] || '');
+  let existing = loanNo ? emiLoanRows(sheet, headerRowIndex, headers, loanNo) : [];
+  const vidCol = emiCol(headers, 'Vehicle ID');
+  const vid = String(findValueByHeader(data, 'Vehicle ID') || '').trim();
+  // a number already used by another vehicle's loan is never reused or overwritten
+  if (existing.length && vid && vidCol !== -1 &&
+      existing.some(r => String(r.values[vidCol]).trim() && String(r.values[vidCol]).trim() !== vid)) {
+    existing = [];
+    loanNo = '';
+  }
+  if (!existing.length) {
+    if (!loanNo || emiLoanRows(sheet, headerRowIndex, headers, loanNo).length) loanNo = generateNextEmiNo(sheet, headerRowIndex);
+    const added = appendEmiSchedule(sheet, headerRowIndex, headers, data, loanNo);
+    return { status: 'success', action: 'added', emiNo: loanNo, row: added.firstRow, installments: added.count };
+  }
+
+  const noCol = emiCol(headers, 'EMI No');
+  const paidCol = emiCol(headers, 'Emi Paid');
+  const startCol = emiCol(headers, 'EMI Start Date');
+  const anyPaid = paidCol !== -1 && existing.some(r => String(r.values[paidCol]).trim());
+  const tenure = parseInt(findValueByHeader(data, 'Total Tenure (Months / Total EMIs)'), 10) || 0;
+  const startSent = toDateObj(findValueByHeader(data, 'EMI Start Date'));
+  const oldStart = startCol !== -1 ? toDateObj(existing[0].values[startCol]) : null;
+  const oldFormat = existing.some(r => !/^EMI-\d+-\d+$/i.test(String(r.values[noCol]).trim()));
+  const scheduleChanged = (tenure && tenure !== existing.length) ||
+    (startSent && (!oldStart || ymd(startSent) !== ymd(oldStart))) || oldFormat;
+
+  if (scheduleChanged && !anyPaid) {
+    // Rebuild the installment rows (this also converts an old single-row loan to one row per EMI).
+    const merged = {};
+    headers.forEach((h, c) => { if (h) merged[h] = existing[0].values[c]; });
+    Object.keys(data).forEach(k => {
+      if (data[k] === undefined || data[k] === null || data[k] === '') return;
+      const h = headers.find(x => normalizeKey(x) === normalizeKey(k));
+      merged[h || k] = data[k];
+    });
+    deleteRowsBottomUp(sheet, existing.map(r => r.rowIndex));
+    const rebuilt = appendEmiSchedule(sheet, headerRowIndex, headers, merged, loanNo);
+    return { status: 'success', action: 'rebuilt', emiNo: loanNo, row: rebuilt.firstRow, installments: rebuilt.count };
+  }
+
+  existing.forEach(r => {
+    headers.forEach((h, c) => {
+      const n = normalizeKey(h);
+      if (!h || isEmiFormulaCol(n) || EMI_ROW_COLS.indexOf(n) !== -1) return;
+      const v = findValueByHeader(data, h);
+      if (v === undefined || v === null) return;
+      if (v === '' && String(r.values[c]).trim() !== '') return;
+      sheet.getRange(r.rowIndex, c + 1).setValue(formatValueForSheet(v));
+    });
+  });
+  return { status: 'success', action: 'updated', emiNo: loanNo, rows: existing.length };
+}
+
+// Complete & Send to Payment closes only the submission stage (Actual).
+// Do not mark the installment paid or change Planned / Delay formulas.
+function markEmiInstallmentSubmitted(sheet, headerRowIndex, headers, data) {
+  const installmentNo = String(findValueByHeader(data, 'EMI No') || '').trim().toUpperCase();
+  const actual = findValueByHeader(data, 'Actual');
+  if (!/^EMI-\d+-\d+$/.test(installmentNo) || !actual) return { status: 'error', message: 'Installment number and submission timestamp are required' };
+  const noCol = emiCol(headers, 'EMI No');
+  const actualCol = emiCol(headers, 'Actual');
+  if (actualCol === -1) return { status: 'error', message: 'Actual column not found in EMI On Vehicle' };
+  let rows = emiLoanRows(sheet, headerRowIndex, headers, emiLoanNo(installmentNo));
+  const sourceVehicleCol = emiCol(headers, 'Vehicle ID');
+  const sourceVehicle = String(findValueByHeader(data, 'Vehicle ID') || '').trim();
+  if (sourceVehicleCol !== -1 && sourceVehicle && rows.some(r => String(r.values[sourceVehicleCol]).trim() && String(r.values[sourceVehicleCol]).trim() !== sourceVehicle)) {
+    return { status: 'error', message: 'Loan belongs to another vehicle' };
+  }
+  let target = rows.find(r => String(r.values[noCol]).trim().toUpperCase() === installmentNo);
+  if (!target) {
+    const tenure = Number(findValueByHeader(data, 'Total Tenure (Months / Total EMIs)'));
+    if (!(tenure > 0) || !toDateObj(findValueByHeader(data, 'EMI Start Date'))) {
+      return { status: 'error', message: 'Save loan tenure and EMI start date before submitting' };
+    }
+    const legacy = rows.length === 1 && String(rows[0].values[noCol]).trim().toUpperCase() === emiLoanNo(installmentNo);
+    const paidCol = emiCol(headers, 'Emi Paid');
+    if (legacy && (paidCol === -1 || !String(rows[0].values[paidCol]).trim())) {
+      // Expand the old master row in place: keep row-7 ARRAYFORMULA cells intact.
+      // Additional installments are appended, never inserted over another loan.
+      const merged = {};
+      headers.forEach((h, c) => { if (h) merged[h] = rows[0].values[c]; });
+      Object.keys(data).forEach(key => { if (data[key] !== '' && data[key] != null) merged[key] = data[key]; });
+      const schedule = buildEmiScheduleRows(headers, merged, emiLoanNo(installmentNo));
+      schedule[0][actualCol] = rows[0].values[actualCol] || '';
+      writeEmiBlock(sheet, rows[0].rowIndex, headers, [schedule[0]]);
+      const startRow = sheet.getLastRow() + 1;
+      const tail = schedule.slice(1);
+      const needed = startRow + tail.length - 1;
+      if (needed > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), needed - sheet.getMaxRows());
+      writeEmiBlock(sheet, startRow, headers, tail);
+    } else if (!rows.length) {
+      upsertEmiLoan(sheet, headerRowIndex, headers, data);
+    }
+    rows = emiLoanRows(sheet, headerRowIndex, headers, emiLoanNo(installmentNo));
+    target = rows.find(r => String(r.values[noCol]).trim().toUpperCase() === installmentNo);
+  }
+  if (!target) return { status: 'error', message: 'Installment not found; review the existing loan schedule' };
+  const vehicleCol = emiCol(headers, 'Vehicle ID');
+  const vehicleId = String(findValueByHeader(data, 'Vehicle ID') || '').trim();
+  if (vehicleCol !== -1 && vehicleId && String(target.values[vehicleCol]).trim() && String(target.values[vehicleCol]).trim() !== vehicleId) {
+    return { status: 'error', message: 'Installment belongs to another vehicle' };
+  }
+  // Refresh and duplicate submissions preserve the original completion time.
+  if (!String(target.values[actualCol]).trim()) sheet.getRange(target.rowIndex, actualCol + 1).setValue(actual);
+  return { status: 'success', action: 'installment_submitted', row: target.rowIndex, emiNo: installmentNo };
+}
+
+// Payment confirmation fills Emi Paid and updates the loan totals.
+// An already recorded submission Actual must never become the later payout time.
+function markEmiInstallmentPaid(sheet, headerRowIndex, headers, data) {
+  const installmentNo = String(findValueByHeader(data, 'EMI No') || '').trim().toUpperCase();
+  const rows = emiLoanRows(sheet, headerRowIndex, headers, emiLoanNo(installmentNo));
+  const noCol = emiCol(headers, 'EMI No');
+  const target = rows.find(r => String(r.values[noCol]).trim().toUpperCase() === installmentNo);
+  if (!target) return { status: 'error', message: 'Installment ' + installmentNo + ' not found' };
+  const paidCol = emiCol(headers, 'Emi Paid');
+  const actualCol = emiCol(headers, 'Actual');
+  if (paidCol !== -1) sheet.getRange(target.rowIndex, paidCol + 1).setValue(findValueByHeader(data, 'Emi Paid') || ymd(new Date()));
+  if (actualCol !== -1 && !String(target.values[actualCol]).trim()) sheet.getRange(target.rowIndex, actualCol + 1).setValue(findValueByHeader(data, 'Actual') || formatCustomTimestamp());
+  ['EMIs Paid So Far (Count)', 'Amount Paid So Far (₹) (अब तक पे किया)', 'Remaining Balance to Pay (₹) (बाकी है)'].forEach(name => {
+    const v = findValueByHeader(data, name);
+    const c = emiCol(headers, name);
+    if (v === undefined || v === null || v === '' || c === -1) return;
+    rows.forEach(r => sheet.getRange(r.rowIndex, c + 1).setValue(v));
+  });
+  return { status: 'success', action: 'installment_paid', row: target.rowIndex, emiNo: installmentNo };
+}
+
+// Deletes every installment row of a loan (by EMI No) or every row matching another key column.
+function deleteEmiLoanRows(sheet, headerRowIndex, headers, keyField, keyValue) {
+  const key = String(keyValue || '').trim();
+  if (!key) return { status: 'error', message: 'keyValue is required' };
+  let rows = [];
+  if (normalizeKey(keyField) === 'emino' || /^EMI-\d+/i.test(key)) {
+    rows = emiLoanRows(sheet, headerRowIndex, headers, emiLoanNo(key));
+  } else {
+    const col = emiCol(headers, keyField);
+    const lastRow = sheet.getLastRow();
+    if (col !== -1 && lastRow > headerRowIndex) {
+      sheet.getRange(headerRowIndex + 1, col + 1, lastRow - headerRowIndex, 1).getValues().forEach((v, i) => {
+        if (String(v[0]).trim().toLowerCase() === key.toLowerCase()) rows.push({ rowIndex: headerRowIndex + 1 + i });
+      });
+    }
+  }
+  if (!rows.length) return { status: 'error', message: 'Record not found' };
+  deleteRowsBottomUp(sheet, rows.map(r => r.rowIndex));
+  return { status: 'success', action: 'deleted', rows: rows.length };
+}
+
+// Run ONCE from the Apps Script editor (select "migrateEmiToInstallments" → Run) after deploying:
+// converts every old single-row loan in "EMI On Vehicle" into one row per installment.
+// Loans that already have an "Emi Paid" date are left as they are.
+function migrateEmiToInstallments() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheets().find(s => s.getName().trim().toLowerCase().includes('emi on vehicle'));
+  if (!sheet) return 'EMI On Vehicle sheet not found';
+  const info = findHeaderRowInfo(sheet);
+  const noCol = emiCol(info.headers, 'EMI No');
+  const lastRow = sheet.getLastRow();
+  if (noCol === -1 || lastRow <= info.headerRowIndex) return 'nothing to migrate';
+  const loans = {};
+  sheet.getRange(info.headerRowIndex + 1, noCol + 1, lastRow - info.headerRowIndex, 1).getValues().forEach(r => {
+    const no = String(r[0]).trim();
+    if (no && !/^EMI-\d+-\d+$/i.test(no)) loans[emiLoanNo(no)] = true;
+  });
+  const done = Object.keys(loans).map(loanNo => {
+    const res = upsertEmiLoan(sheet, info.headerRowIndex, info.headers, { 'EMI No': loanNo });
+    return loanNo + ': ' + res.action + (res.installments ? ' (' + res.installments + ' rows)' : '');
+  });
+  Logger.log(done.join('\n') || 'nothing to migrate');
+  return done;
+}
+
+// Keep A:L intact and append the stable vehicle link after existing columns.
+function writeEmiVehicleReference(sheet, headerRowIndex, rowIndex, data) {
+  const vehicleId = findValueByHeader(data, 'Vehicle ID');
+  if (vehicleId === undefined || vehicleId === null || String(vehicleId).trim() === '') return;
+  const lastCol = Math.max(sheet.getLastColumn(), 12);
+  const headers = sheet.getRange(headerRowIndex, 1, 1, lastCol).getValues()[0];
+  let column = headers.findIndex(header => normalizeKey(header) === 'vehicleid') + 1;
+  if (!column) {
+    column = lastCol + 1;
+    if (column > sheet.getMaxColumns()) {
+      sheet.insertColumnsAfter(sheet.getMaxColumns(), column - sheet.getMaxColumns());
+    }
+    sheet.getRange(headerRowIndex, column).setValue('Vehicle ID');
+  }
+  sheet.getRange(rowIndex, column).setValue(String(vehicleId).trim());
 }
 
 function generateNextInsuranceId(sheet, headerRowIndex) {
@@ -1078,6 +1412,33 @@ function generateNextRenewalId(sheet, headerRowIndex) {
 }
 
 // ─── HELPERS ──────────────────────────────────────────────────────────────────
+// Stage 4 "Claim Amount Received" columns for the "If Accident / Insurance Claims" sheet.
+// Any header missing from Row 6 is appended after the last used header column, once.
+// Planned 3 / Delay 3 are left empty for sheet formulas (the script never writes them).
+const CLAIM_STAGE4_HEADERS = [
+  'Planned 3', 'Actual 3', 'Delay 3',
+  'Claim Amount Received Date', 'Claim Received Amount (₹)', 'Claim Deduction (₹)',
+  'Deduction Reason', 'Received In / Paid To', 'Company Share Amount (₹)',
+  'Claim Receipt Status', 'Claim Receipt Remarks'
+];
+
+function ensureClaimStage4Headers(sheet, headers) {
+  const existing = {};
+  headers.forEach(h => { const k = normalizeKey(h); if (k) existing[k] = true; });
+  const missing = CLAIM_STAGE4_HEADERS.filter(h => !existing[normalizeKey(h)]);
+  if (missing.length === 0) return headers;
+
+  let lastIdx = headers.length - 1;
+  while (lastIdx >= 0 && String(headers[lastIdx] || '').trim() === '') lastIdx--;
+  const startCol = lastIdx + 2;
+  const neededCols = startCol + missing.length - 1;
+  if (sheet.getMaxColumns() < neededCols) {
+    sheet.insertColumnsAfter(sheet.getMaxColumns(), neededCols - sheet.getMaxColumns());
+  }
+  sheet.getRange(6, startCol, 1, missing.length).setValues([missing]);
+  return headers.slice(0, lastIdx + 1).concat(missing);
+}
+
 function normalizeKey(str) {
   if (!str) return '';
   return String(str).toLowerCase().replace(/[^a-z0-9]/g, '');

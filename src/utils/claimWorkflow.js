@@ -56,10 +56,32 @@ export const isStage3Completed = (c) => {
   return false;
 };
 
+// ─── Stage 4: Claim Amount Received ──────────────────────────────────────────
+// After the insurer approves (Stage 3), record when and how much money actually came:
+// - Cashless:      insurer pays the network garage directly
+// - Reimbursement: company pays the garage, insurer pays the company back
+const truthy = v => v === true || v === 'Yes' || v === 'true';
+
+export const isClaimRejected = (c) => !!c && (c.claimStatus === 'Rejected' || c.claimFinalStatus === 'Rejected');
+
+export const isCashlessClaim = (c) => !String(c?.claimMode || '').includes('Reimbursement');
+
+export const isStage4Completed = (c) => {
+  if (!c) return false;
+  if (truthy(c.stage4Completed)) return true;
+  const hasActual3 = !!(c.actual3 && String(c.actual3).trim() !== '' && String(c.actual3).trim() !== '—');
+  return hasActual3 || !!(c.claimReceivedDate && String(c.claimReceivedDate).trim() !== '');
+};
+
+// Stage 4 pending: approved (not rejected) after Stage 2 + 3, money not yet recorded.
+export const isStage4Pending = (c) =>
+  isStage2Completed(c) && isStage3Completed(c) && !isClaimRejected(c) && !isStage4Completed(c);
+
 export const getClaimCurrentStage = (c) => {
   if (!c) return 'incident';
   if (!isStage1Completed(c)) return 'incident';
   if (!isStage2Completed(c)) return 'process';
   if (!isStage3Completed(c)) return 'settlement';
+  if (!isClaimRejected(c) && !isStage4Completed(c)) return 'received';
   return 'completed';
 };

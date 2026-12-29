@@ -7,6 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
+    "test:emi": "node --experimental-vm-modules --test tests/emiSync.test.js tests/emiWorkflow.test.js",
+    "test": "node --experimental-vm-modules --test tests/emiSync.test.js tests/emiWorkflow.test.js tests/sheetRoundTrip.test.js",
     "preview": "vite preview"
   },
   "dependencies": {

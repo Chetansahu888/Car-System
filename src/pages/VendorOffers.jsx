@@ -1,5 +1,6 @@
 // pages/VendorOffers.jsx
 import { useState, useEffect, useCallback } from 'react';
+import { useFirmName } from '../hooks/useFirmName';
 import { Store, Search, Eye, CheckCircle, X, XCircle, Clock, CheckCircle2, AlertCircle, FileText, Wrench, Plus, HardDrive, Shield, Lock, Edit2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getVendorOffers, getRepairs, addVendorOffer, updateVendorOffer, updateRepair, approveVendorOffer, rejectVendorOffer, getMasterRepairTypes, syncAllFromSheets, onStoreUpdate } from '../store/dataStore';
@@ -270,6 +271,7 @@ const CreateOfferModal = ({ repair, offer = null, repairTypes, onClose, onSaved 
 
 // ─── Vendor Offers Page ───────────────────────────────────────────────────────
 const VendorOffers = () => {
+  const getFirmName = useFirmName();
   const [activeTab, setActiveTab] = useState('pending'); // 'pending' | 'history'
   const [repairs, setRepairs] = useState([]);
   const [offers, setOffers] = useState([]);
@@ -479,6 +481,7 @@ const VendorOffers = () => {
             <table className="data-table">
               <thead>
                 <tr>
+                  <th scope="col" style={{ whiteSpace: 'nowrap' }}>Firm Name</th>
                   <th>Repair No.</th>
                   <th>Vehicle ID</th>
                   <th>Planned Date</th>
@@ -494,6 +497,7 @@ const VendorOffers = () => {
               <tbody>
                 {pagedList.map(repair => (
                   <tr key={repair.repairNo}>
+                    <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{getFirmName(repair)}</td>
                     <td><span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#059669' }}>{repair.repairNo}</span></td>
                     <td><span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#0f172a', background: '#f1f5f9', padding: '3px 8px', borderRadius: 6, fontSize: 12 }}>{repair.vehicleId || '—'}</span></td>
                     <td>
@@ -533,6 +537,7 @@ const VendorOffers = () => {
             <table className="data-table">
               <thead>
                 <tr>
+                  <th scope="col" style={{ whiteSpace: 'nowrap' }}>Firm Name</th>
                   <th>Repair No.</th>
                   <th>Vehicle ID</th>
                   <th>Planned Date</th>
@@ -551,6 +556,7 @@ const VendorOffers = () => {
                   const photoUrl = typeof offer.photoOfOffer === 'object' ? offer.photoOfOffer?.url : offer.photoOfOffer;
                   return (
                     <tr key={offer.id}>
+                      <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{getFirmName(offer)}</td>
                       <td><span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#059669' }}>{offer.repairNo}</span></td>
                       <td><span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#0f172a', background: '#f1f5f9', padding: '3px 8px', borderRadius: 6, fontSize: 12 }}>{offer.vehicleId || '—'}</span></td>
                       <td>

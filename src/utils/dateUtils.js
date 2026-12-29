@@ -1,5 +1,5 @@
 // utils/dateUtils.js
-import { format, addYears, subDays, subMonths, differenceInDays, parseISO, isValid } from 'date-fns';
+import { format, addMonths, addYears, subDays, subMonths, differenceInDays, parseISO, isValid } from 'date-fns';
 
 export const createTimestamp = (date = new Date()) => {
   const d = date instanceof Date ? date : new Date(date);
@@ -41,7 +41,13 @@ export const parseAnyDate = (dateStr) => {
     // Otherwise standard Indian/international context: p1 = DD, p2 = MM
     let day = p1;
     let month = p2;
-    if (p1 <= 12 && p2 > 12) {
+    // Google Sheet values and app timestamps (createTimestamp) are always M/D/YYYY HH:mm:ss,
+    // so a slash date with a seconds-precision time is month-first (e.g. "12/5/2026 00:00:00" = 5 Dec).
+    const isSheetFormat = sep === '/' && /^\d{1,2}:\d{2}:\d{2}$/.test(parts[1] || '');
+    if (isSheetFormat && p1 <= 12) {
+      month = p1;
+      day = p2;
+    } else if (p1 <= 12 && p2 > 12) {
       month = p1;
       day = p2;
     }
@@ -188,23 +194,7 @@ export const calcEmiDetails = (car) => {
   let nextEmiDate = null;
   let isCompleted = false;
 
-  if (lastDate && now > lastDate) {
-    isCompleted = true;
-  }
-
-  const payDay = lastDate ? lastDate.getDate() : (startDate ? startDate.getDate() : 10);
-
-  if (!isCompleted && (lastDate || startDate || emiAmount > 0)) {
-    const thisMonthDue = new Date(now.getFullYear(), now.getMonth(), payDay);
-    if (thisMonthDue >= now) {
-      nextEmiDate = thisMonthDue;
-    } else {
-      nextEmiDate = new Date(now.getFullYear(), now.getMonth() + 1, payDay);
-    }
-    if (lastDate && nextEmiDate > lastDate) {
-      nextEmiDate = lastDate;
-    }
-  }
+  const payDay = startDate ? startDate.getDate() : (lastDate ? lastDate.getDate() : 10);
 
   let paidEmis = car.paidEmis !== undefined && car.paidEmis !== '' ? Number(car.paidEmis) : null;
   const explicitPaid = (car.paidEmiAmount !== undefined && car.paidEmiAmount !== '')
@@ -214,12 +204,6 @@ export const calcEmiDetails = (car) => {
   if (paidEmis === null || isNaN(paidEmis)) {
     if (explicitPaid !== null && !isNaN(explicitPaid) && emiAmount > 0) {
       paidEmis = Math.round(explicitPaid / emiAmount);
-    } else if (isCompleted && totalEmis > 0) {
-      paidEmis = totalEmis;
-    } else if (startDate && now >= startDate) {
-      const elapsedMonths = (now.getFullYear() - startDate.getFullYear()) * 12 + (now.getMonth() - startDate.getMonth());
-      const passed = now.getDate() >= payDay ? 1 : 0;
-      paidEmis = Math.min(totalEmis > 0 ? totalEmis : 999, Math.max(0, elapsedMonths + passed));
     } else {
       paidEmis = 0;
     }
@@ -230,6 +214,14 @@ export const calcEmiDetails = (car) => {
     ? explicitPaid
     : (emiAmount > 0 ? (paidEmis * emiAmount) : (loanAmount > 0 && totalEmis > 0 ? Math.round((paidEmis / totalEmis) * loanAmount) : 0));
   const remainingAmount = loanAmount > 0 ? Math.max(0, loanAmount - paidAmount) : (emiAmount > 0 && remainingEmis > 0 ? remainingEmis * emiAmount : 0);
+
+  isCompleted = totalEmis > 0 ? paidEmis >= totalEmis : (loanAmount > 0 && remainingAmount === 0);
+  if (!isCompleted && startDate) {
+    nextEmiDate = addMonths(startDate, Math.max(0, paidEmis));
+  } else if (!isCompleted && (lastDate || emiAmount > 0)) {
+    const thisMonthDue = new Date(now.getFullYear(), now.getMonth(), payDay);
+    nextEmiDate = thisMonthDue >= now ? thisMonthDue : new Date(now.getFullYear(), now.getMonth() + 1, payDay);
+  }
 
   let daysUntilNextEmi = null;
   let isOverdue = false;

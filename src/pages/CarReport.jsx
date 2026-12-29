@@ -1446,6 +1446,7 @@ export default function CarReport() {
                         <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: 640 }}>
                           <thead>
                             <tr style={{ background: '#f8fafc', borderBottom: '2px solid #e2e8f0' }}>
+                              <th scope="col" style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>Firm Name</th>
                               <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', whiteSpace: 'nowrap' }}>Renewal ID</th>
                               <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', whiteSpace: 'nowrap' }}>Effective Date</th>
                               <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px' }}>Underwriter / Insurer</th>
@@ -1457,6 +1458,7 @@ export default function CarReport() {
                           <tbody>
                             {carRenewals.map((r, i) => (
                               <tr key={i} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                <td style={{ padding: '10px 14px', whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{currentCar.firmName || '—'}</td>
                                 <td style={{ padding: '10px 14px', fontFamily: 'monospace', fontWeight: 700, color: '#0f172a' }}>{r.renewalId || r['Renewal ID'] || `REINS-${i+1}`}</td>
                                 <td style={{ padding: '10px 14px', color: '#334155' }}>{formatDate(r.date || r['Date'] || r.timestamp)}</td>
                                 <td style={{ padding: '10px 14px', fontWeight: 600, color: '#0f172a' }}>{r.nameOfCompany || r['Name Of Company'] || '—'}</td>
@@ -1935,6 +1937,7 @@ export default function CarReport() {
                       <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: 920 }}>
                         <thead>
                           <tr style={{ background: '#f8fafc', borderBottom: '2px solid #e2e8f0' }}>
+                            <th scope="col" style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>Firm Name</th>
                             <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', whiteSpace: 'nowrap' }}>Job Order</th>
                             <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', whiteSpace: 'nowrap' }}>Service Date</th>
                             <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', whiteSpace: 'nowrap' }}>Issue Classification</th>
@@ -1952,6 +1955,7 @@ export default function CarReport() {
 
                             return (
                               <tr key={rep.repairNo || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                <td style={{ padding: '10px 14px', whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{currentCar.firmName || '—'}</td>
                                 <td style={{ padding: '10px 14px', fontFamily: 'monospace', fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
                                   #{audit.repairNo}
                                 </td>
@@ -2727,6 +2731,7 @@ export default function CarReport() {
                       <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: 860 }}>
                         <thead>
                           <tr style={{ background: '#f8fafc', borderBottom: '2px solid #e2e8f0' }}>
+                            <th scope="col" style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>Firm Name</th>
                             <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', whiteSpace: 'nowrap' }}>Notice No.</th>
                             <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', whiteSpace: 'nowrap' }}>Date</th>
                             <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px' }}>Offense Category & Reason</th>
@@ -2744,6 +2749,7 @@ export default function CarReport() {
 
                             return (
                               <tr key={ch.challanNo || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                <td style={{ padding: '10px 14px', whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{currentCar.firmName || '—'}</td>
                                 <td style={{ padding: '10px 14px', fontFamily: 'monospace', fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
                                   #{ch.challanNo || `CHL-${idx + 1}`}
                                 </td>

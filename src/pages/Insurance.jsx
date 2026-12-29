@@ -48,6 +48,28 @@ const EMPTY_FORM = {
   copyOfInsurance: null,
 };
 
+// A cover marked "No" is not part of the policy: its end date must not drive renewal status.
+const coverTaken = value => value !== 'No';
+const activeCoverEndDates = (ins) => {
+  if (!ins) return [];
+  const ends = [];
+  if (coverTaken(ins.hasOwnDamage)) ends.push(ins.odEndDate || ins.renewalDate || ins.validityDate);
+  if (coverTaken(ins.hasThirdParty)) ends.push(ins.tpEndDate);
+  if (coverTaken(ins.hasPaCover)) ends.push(ins.paEndDate);
+  return ends.filter(Boolean);
+};
+const minDaysLeft = (ins) => {
+  const dayCounts = activeCoverEndDates(ins).map(d => daysUntil(d)).filter(d => d !== null && !isNaN(d));
+  return dayCounts.length > 0 ? Math.min(...dayCounts) : null;
+};
+// Dates of covers not taken are blanked before saving, so the sheet does not get stray end dates.
+const clearUntakenCoverDates = (data) => ({
+  ...data,
+  ...(coverTaken(data.hasOwnDamage) ? {} : { odStartDate: '', odEndDate: '' }),
+  ...(coverTaken(data.hasThirdParty) ? {} : { tpStartDate: '', tpEndDate: '' }),
+  ...(coverTaken(data.hasPaCover) ? {} : { paStartDate: '', paEndDate: '' }),
+});
+
 const FORM_RULES = { vehicleId: [required], date: [required], nameOfCompany: [required] };
 
 const CheckField = ({ label, checked, onChange }) => (
@@ -64,12 +86,19 @@ const CheckField = ({ label, checked, onChange }) => (
 );
 
 // ─── Add / Edit Insurance Form ───────────────────────────────────────────────
-const InsuranceForm = ({ cars, existingInsurance, editPolicy = null, onClose, onSaved }) => {
+const InsuranceForm = ({ cars, existingInsurance, editPolicy = null, initialCar = null, onClose, onSaved }) => {
   const isEdit = !!editPolicy;
-  const [form, setForm] = useState(isEdit ? { ...EMPTY_FORM, ...editPolicy } : { ...EMPTY_FORM, date: '' });
+  const [form, setForm] = useState(() => isEdit ? { ...EMPTY_FORM, ...editPolicy } : {
+    ...EMPTY_FORM,
+    vehicleId: initialCar?.vehicleId || '',
+    carName: initialCar?.carName || '',
+    nameOfCompany: initialCar?.nameOfCompany || initialCar?.insuranceCompany || '',
+  });
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
-  const [selectedCar, setSelectedCar] = useState(() => isEdit && editPolicy?.vehicleId ? cars.find(c => c.vehicleId === editPolicy.vehicleId) : null);
+  const [selectedCar, setSelectedCar] = useState(() => isEdit
+    ? cars.find(c => c.vehicleId === editPolicy.vehicleId) || null
+    : initialCar);
 
   const set = (field, value) => {
     setForm(f => {
@@ -131,7 +160,9 @@ const InsuranceForm = ({ cars, existingInsurance, editPolicy = null, onClose, on
   const handleCarSelect = (vehicleId) => {
     const car = cars.find(c => c.vehicleId === vehicleId);
     setSelectedCar(car);
-    setForm(f => ({ ...f, vehicleId, carName: car?.carName || '' }));
+    setForm(f => ({ ...f, vehicleId, carName: car?.carName || '',
+      nameOfCompany: car?.nameOfCompany || car?.insuranceCompany || '',
+    }));
   };
 
   const handleSubmit = async (e) => {
@@ -165,7 +196,7 @@ const InsuranceForm = ({ cars, existingInsurance, editPolicy = null, onClose, on
 
       if (isEdit) {
         await updateInsurance(editPolicy.insuranceId || editPolicy.id || editPolicy.vehicleId, {
-          ...form,
+          ...clearUntakenCoverDates(form),
           copyOfInsurance: copyOfInsUrl,
           validityDate: earliestRenewal || editPolicy.validityDate,
           renewalDate: earliestRenewal || editPolicy.renewalDate,
@@ -174,7 +205,7 @@ const InsuranceForm = ({ cars, existingInsurance, editPolicy = null, onClose, on
         toast.success(`Insurance for ${form.vehicleId || form.carName} updated successfully!`);
       } else {
         await addInsurance({
-          ...form,
+          ...clearUntakenCoverDates(form),
           copyOfInsurance: copyOfInsUrl,
           id: generateId(),
           validityDate: earliestRenewal,
@@ -715,7 +746,8 @@ const RenewalUpdateModal = ({ car, existingIns, allInsurance = [], onClose, onSa
   const nextRenewalId = generateRenewalId(allInsurance || []);
   const [renewalId, setRenewalId] = useState(nextRenewalId);
 
-  const getCoverStatus = (endDateStr) => {
+  const getCoverStatus = (endDateStr, taken = true) => {
+    if (!taken) return { isDue: false, notTaken: true, days: null, text: 'Not in current policy' };
     if (!endDateStr) return { isDue: true, days: null, text: 'No Date Recorded (Due for Renewal)' };
     const days = daysUntil(endDateStr);
     if (days === null || isNaN(days)) return { isDue: true, days: null, text: 'Due for Renewal' };
@@ -724,9 +756,9 @@ const RenewalUpdateModal = ({ car, existingIns, allInsurance = [], onClose, onSa
     return { isDue: false, days, text: `Active & Valid (${days} days remaining)` };
   };
 
-  const odStatus = getCoverStatus(existingOdEnd);
-  const tpStatus = getCoverStatus(existingTpEnd);
-  const paStatus = getCoverStatus(existingPaEnd);
+  const odStatus = getCoverStatus(existingOdEnd, coverTaken(existingIns?.hasOwnDamage));
+  const tpStatus = getCoverStatus(existingTpEnd, coverTaken(existingIns?.hasThirdParty));
+  const paStatus = getCoverStatus(existingPaEnd, coverTaken(existingIns?.hasPaCover));
 
   // By default, open the form section ONLY IF the renewal date has arrived (isDue === true)
   const [renewOd, setRenewOd] = useState(odStatus.isDue);
@@ -737,7 +769,7 @@ const RenewalUpdateModal = ({ car, existingIns, allInsurance = [], onClose, onSa
 
   const [form, setForm] = useState({
     date: '',
-    nameOfCompany: existingIns?.nameOfCompany || '',
+    nameOfCompany: existingIns?.nameOfCompany || existingIns?.insuranceCompany || car.nameOfCompany || car.insuranceCompany || '',
     agentName: existingIns?.agentName || '',
     
     // 1. Own Damage
@@ -993,7 +1025,14 @@ const RenewalUpdateModal = ({ car, existingIns, allInsurance = [], onClose, onSa
         renewalDate: earliestMasterRenewal,
       };
 
-      await renewInsurance(car.vehicleId, payload);
+      // Covers not taken carry no dates; the master renewal date comes only from covers taken
+      const cleanPayload = clearUntakenCoverDates(payload);
+      const takenEnds = activeCoverEndDates({ ...cleanPayload, renewalDate: '', validityDate: '' });
+      const masterRenewal = calcEarliestCoverRenewal(...takenEnds) || nextRenStr;
+      cleanPayload.validityDate = masterRenewal;
+      cleanPayload.renewalDate = masterRenewal;
+
+      await renewInsurance(car.vehicleId, cleanPayload);
       toast.success(`Insurance for ${car.carName} renewed! (Renewal ID: ${finalRenewalId})`);
       onSaved();
     } catch (err) {
@@ -1099,10 +1138,10 @@ const RenewalUpdateModal = ({ car, existingIns, allInsurance = [], onClose, onSa
         <div style={{ padding: '14px 18px', background: '#f8fafc', borderRadius: 12, border: '1px solid #e2e8f0', marginBottom: 24, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
           <div>
             <div style={{ fontSize: 13, fontWeight: 700, color: '#059669', display: 'flex', alignItems: 'center', gap: 6 }}>
-              <CheckCircle size={15} /> Own Damage is Active & Valid till {existingOdEnd ? formatDate(existingOdEnd) : 'Active'}
+              <CheckCircle size={15} /> {odStatus.notTaken ? 'Own Damage is not in the current policy' : `Own Damage is Active & Valid till ${existingOdEnd ? formatDate(existingOdEnd) : 'Active'}`}
             </div>
             <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-              Renewal date has not arrived yet {odStatus.days !== null ? `(${odStatus.days} days remaining)` : ''}. Form is closed for this section.
+              {odStatus.notTaken ? 'Click Renew Anyway to add this cover.' : <>Renewal date has not arrived yet {odStatus.days !== null ? `(${odStatus.days} days remaining)` : ''}. Form is closed for this section.</>}
             </div>
           </div>
           <button type="button" onClick={() => toggleSection('od', true)} className="btn btn-outline btn-xs" style={{ fontSize: 11.5 }}>
@@ -1217,10 +1256,10 @@ const RenewalUpdateModal = ({ car, existingIns, allInsurance = [], onClose, onSa
         <div style={{ padding: '14px 18px', background: '#f8fafc', borderRadius: 12, border: '1px solid #e2e8f0', marginBottom: 24, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
           <div>
             <div style={{ fontSize: 13, fontWeight: 700, color: '#059669', display: 'flex', alignItems: 'center', gap: 6 }}>
-              <CheckCircle size={15} /> Third Party (TP) Insurance is Active & Valid till {existingTpEnd ? formatDate(existingTpEnd) : 'Active'}
+              <CheckCircle size={15} /> {tpStatus.notTaken ? 'Third Party (TP) Insurance is not in the current policy' : `Third Party (TP) Insurance is Active & Valid till ${existingTpEnd ? formatDate(existingTpEnd) : 'Active'}`}
             </div>
             <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-              {existingIns?.tpPolicyNo ? `Policy No: ${existingIns.tpPolicyNo} · ` : ''}Renewal date has not arrived yet {tpStatus.days !== null ? `(${tpStatus.days} days remaining)` : ''}. Form is closed for this section.
+              {existingIns?.tpPolicyNo ? `Policy No: ${existingIns.tpPolicyNo} · ` : ''}{tpStatus.notTaken ? 'Click Renew Anyway to add this cover.' : <>Renewal date has not arrived yet {tpStatus.days !== null ? `(${tpStatus.days} days remaining)` : ''}. Form is closed for this section.</>}
             </div>
           </div>
           <button type="button" onClick={() => toggleSection('tp', true)} className="btn btn-outline btn-xs" style={{ fontSize: 11.5 }}>
@@ -1307,10 +1346,10 @@ const RenewalUpdateModal = ({ car, existingIns, allInsurance = [], onClose, onSa
         <div style={{ padding: '14px 18px', background: '#f8fafc', borderRadius: 12, border: '1px solid #e2e8f0', marginBottom: 24, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
           <div>
             <div style={{ fontSize: 13, fontWeight: 700, color: '#059669', display: 'flex', alignItems: 'center', gap: 6 }}>
-              <CheckCircle size={15} /> Personal Accident (PA) Cover is Active & Valid till {existingPaEnd ? formatDate(existingPaEnd) : 'Active'}
+              <CheckCircle size={15} /> {paStatus.notTaken ? 'Personal Accident (PA) Cover is not in the current policy' : `Personal Accident (PA) Cover is Active & Valid till ${existingPaEnd ? formatDate(existingPaEnd) : 'Active'}`}
             </div>
             <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-              {existingIns?.paNomineeName ? `Nominee: ${existingIns.paNomineeName} · ` : ''}Renewal date has not arrived yet {paStatus.days !== null ? `(${paStatus.days} days remaining)` : ''}. Form is closed for this section.
+              {existingIns?.paNomineeName ? `Nominee: ${existingIns.paNomineeName} · ` : ''}{paStatus.notTaken ? 'Click Renew Anyway to add this cover.' : <>Renewal date has not arrived yet {paStatus.days !== null ? `(${paStatus.days} days remaining)` : ''}. Form is closed for this section.</>}
             </div>
           </div>
           <button type="button" onClick={() => toggleSection('pa', true)} className="btn btn-outline btn-xs" style={{ fontSize: 11.5 }}>
@@ -1466,10 +1505,9 @@ const InsuranceDetails = ({ ins, canEdit = true, onRenew }) => {
   const odEnd = ins.odEndDate || ins.renewalDate || ins.validityDate;
   const tpEnd = ins.tpEndDate;
   const paEnd = ins.paEndDate;
-  const allEnds = [odEnd, tpEnd, paEnd].filter(Boolean);
-  const dayCounts = allEnds.map(d => daysUntil(d)).filter(d => d !== null && !isNaN(d));
-  const minDays = dayCounts.length > 0 ? Math.min(...dayCounts) : null;
-  const isDueWithin7Days = minDays !== null && minDays <= 7;
+  const minDays = minDaysLeft(ins);
+  // Renewal opens from 30 days before the earliest cover end date (same window as "Expiring Soon")
+  const canRenewNow = minDays !== null && minDays <= 30;
 
   const addOns = [
     ['ZD (Zero Depreciation)', ins.depreciationReimbursement],
@@ -1515,7 +1553,7 @@ const InsuranceDetails = ({ ins, canEdit = true, onRenew }) => {
           <div style={{ fontSize: 11, color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>Insurance Company</div>
           <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>{ins.nameOfCompany || '—'}</div>
         </div>
-        {canEdit && onRenew && isDueWithin7Days && (
+        {canEdit && onRenew && canRenewNow && (
           <div>
             <button
               type="button"
@@ -1717,7 +1755,7 @@ const InsuranceDetails = ({ ins, canEdit = true, onRenew }) => {
         </div>
       )}
 
-      {canEdit && onRenew && isDueWithin7Days && (
+      {canEdit && onRenew && canRenewNow && (
         <div style={{ marginTop: 24, paddingTop: 16, borderTop: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
           <div style={{ fontSize: 13, color: '#64748b' }}>
             Policy renewal due within 7 days. Renew this vehicle policy with a new Renewal ID.
@@ -1812,6 +1850,7 @@ const Insurance = () => {
   const [statusFilter, setStatusFilter] = useState('');
   const [page, setPage] = useState(1);
   const [addModal, setAddModal] = useState(false);
+  const [addModalCar, setAddModalCar] = useState(null);
   const [detailModal, setDetailModal] = useState(null);
   const [renewalModalCar, setRenewalModalCar] = useState(null); // car object for renewal
 
@@ -1870,14 +1909,7 @@ const Insurance = () => {
   const getDaysLeft = (car) => {
     const ins = findCarIns(car);
     if (!ins) return null;
-    const odEnd = ins.odEndDate || ins.renewalDate || ins.validityDate;
-    const tpEnd = ins.tpEndDate;
-    const paEnd = ins.paEndDate;
-    const allEnds = [odEnd, tpEnd, paEnd].filter(Boolean);
-    if (allEnds.length === 0) return null;
-    const dayCounts = allEnds.map(d => daysUntil(d)).filter(d => d !== null && !isNaN(d));
-    if (dayCounts.length === 0) return null;
-    return Math.min(...dayCounts);
+    return minDaysLeft(ins);
   };
 
   const getStatus = (car) => {
@@ -1930,6 +1962,9 @@ const Insurance = () => {
           <p className="page-subtitle">{cars.length} fleet vehicles · 7-day renewal reminder tracking enabled</p>
         </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <a className="btn btn-secondary" href="/insurance-guide-demo.html" target="_blank" rel="noopener noreferrer">
+            <FileText size={15} /> Instructions: How to Fill the Insurance Form
+          </a>
           <button
             className="btn btn-secondary"
             onClick={handleRefresh}
@@ -1940,7 +1975,7 @@ const Insurance = () => {
             {refreshing ? 'Syncing...' : 'Sync with Sheet'}
           </button>
           {canEdit && (
-            <button className="btn btn-primary" onClick={() => setAddModal(true)}>
+            <button className="btn btn-primary" onClick={() => { setAddModalCar(null); setAddModal(true); }}>
               <Plus size={16} strokeWidth={2.5} /> Add Insurance
             </button>
           )}
@@ -2006,6 +2041,7 @@ const Insurance = () => {
             <table className="data-table">
               <thead>
                 <tr>
+                  <th scope="col" style={{ whiteSpace: 'nowrap' }}>Firm Name</th>
                   <th style={{ whiteSpace: 'nowrap' }}>Insurance ID</th>
                   <th style={{ whiteSpace: 'nowrap' }}>Vehicle ID</th>
                   <th style={{ whiteSpace: 'nowrap' }}>Car Name</th>
@@ -2042,9 +2078,11 @@ const Insurance = () => {
                 {paged.map(({ car, ins, days, status, isRenewalDue }) => {
                   const isWeekReminder = days !== null && days >= 0 && days <= 7;
                   const isExpired = days !== null && days < 0;
+                  const canRenewNow = days !== null && days <= 30; // Expiring Soon (≤30 days) or Expired
 
                   return (
                     <tr key={car.vehicleId} style={{ background: isWeekReminder ? '#fefce8' : isExpired ? '#fff1f2' : undefined }}>
+                      <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{car.firmName || '—'}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>
                         {ins?.insuranceId ? (
                           <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#2563eb', background: '#eff6ff', padding: '3px 8px', borderRadius: 6, border: '1px solid #bfdbfe' }}>
@@ -2074,10 +2112,10 @@ const Insurance = () => {
                         {ins?.idvValue ? `₹${Number(ins.idvValue).toLocaleString('en-IN')}` : '—'}
                       </td>
                       <td style={{ whiteSpace: 'nowrap' }}>
-                        {ins ? formatDate(ins.odStartDate || ins.date) : '—'}
+                        {ins && ins.hasOwnDamage !== 'No' ? formatDate(ins.odStartDate || ins.date) : '—'}
                       </td>
                       <td style={{ borderRight: '1.5px solid #bbf7d0', whiteSpace: 'nowrap' }}>
-                        <DateWithAlert dateStr={ins?.odEndDate || ins?.validityDate || ins?.renewalDate} />
+                        {ins?.hasOwnDamage === 'No' ? <span style={{ color: '#94a3b8' }}>—</span> : <DateWithAlert dateStr={ins?.odEndDate || ins?.validityDate || ins?.renewalDate} />}
                       </td>
 
                       {/* 2. Third Party Group */}
@@ -2088,7 +2126,7 @@ const Insurance = () => {
                         {ins ? formatDate(ins.tpStartDate || (ins.hasThirdParty === 'Yes' ? ins.date : '')) : '—'}
                       </td>
                       <td style={{ borderRight: '1.5px solid #bae6fd', whiteSpace: 'nowrap' }}>
-                        <DateWithAlert dateStr={ins?.tpEndDate || (ins?.hasThirdParty === 'Yes' ? (ins.odEndDate || ins.validityDate) : '')} />
+                        {ins?.hasThirdParty === 'No' ? <span style={{ color: '#94a3b8' }}>—</span> : <DateWithAlert dateStr={ins?.tpEndDate || (ins?.hasThirdParty === 'Yes' ? (ins.odEndDate || ins.validityDate) : '')} />}
                       </td>
 
                       {/* 3. Personal Accident Group */}
@@ -2108,7 +2146,7 @@ const Insurance = () => {
                         {ins ? formatDate(ins.paStartDate || (ins.hasPaCover === 'Yes' ? ins.date : '')) : '—'}
                       </td>
                       <td style={{ borderRight: '1.5px solid #fde68a', whiteSpace: 'nowrap' }}>
-                        <DateWithAlert dateStr={ins?.paEndDate || (ins?.hasPaCover === 'Yes' ? (ins.odEndDate || ins.validityDate) : '')} />
+                        {ins?.hasPaCover === 'No' ? <span style={{ color: '#94a3b8' }}>—</span> : <DateWithAlert dateStr={ins?.paEndDate || (ins?.hasPaCover === 'Yes' ? (ins.odEndDate || ins.validityDate) : '')} />}
                       </td>
 
                       {/* Total Premium */}
@@ -2151,18 +2189,18 @@ const Insurance = () => {
                         )}
                       </td>
 
-                      {/* ─── Renewal Action Column (Only within 7 Days of End Date or Expired) ─── */}
+                      {/* ─── Renewal Action Column (from 30 days before End Date, or Expired) ─── */}
                       <td style={{ textAlign: 'center', background: (isWeekReminder || isExpired) ? (isExpired ? '#fee2e2' : '#fef9c3') : undefined, borderLeft: '1.5px solid #a7f3d0', whiteSpace: 'nowrap' }}>
                         {canEdit ? (
                           !ins ? (
                             <button
-                              onClick={() => setAddModal(true)}
+                              onClick={() => { setAddModalCar(car); setAddModal(true); }}
                               className="btn btn-xs btn-outline"
                               style={{ fontSize: 11, fontWeight: 700, padding: '4px 10px' }}
                             >
                               + Add Policy
                             </button>
-                          ) : (isWeekReminder || isExpired) ? (
+                          ) : canRenewNow ? (
                             <button
                               onClick={() => setRenewalModalCar(car)}
                               style={{
@@ -2224,7 +2262,7 @@ const Insurance = () => {
 
       {/* Add Insurance Modal */}
       <Modal isOpen={addModal} onClose={() => setAddModal(false)} title="Add New Insurance" icon={Shield} size="xl">
-        <InsuranceForm cars={cars} existingInsurance={insurance}
+        <InsuranceForm cars={cars} existingInsurance={insurance} initialCar={addModalCar}
           onClose={() => setAddModal(false)} onSaved={() => { setAddModal(false); load(); }} />
       </Modal>
 
@@ -2247,7 +2285,7 @@ const Insurance = () => {
         {renewalModalCar && (
           <RenewalUpdateModal
             car={renewalModalCar}
-            existingIns={insMap[renewalModalCar.vehicleId]}
+            existingIns={findCarIns(renewalModalCar)}
             allInsurance={insurance}
             onClose={() => setRenewalModalCar(null)}
             onSaved={() => { setRenewalModalCar(null); load(); }}

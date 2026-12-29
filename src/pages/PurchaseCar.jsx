@@ -3,8 +3,8 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Car, Plus, Search, Edit2, Trash2, Eye, X, Filter, CreditCard, User, UserCheck, UserPlus, Shield, ShieldCheck, FileText, CheckCircle, Lock, AlertTriangle, Clock, Calendar, Bell, ChevronDown, FileSpreadsheet } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { getCars, addCar, updateCar, deleteCar, getInsurance, renewInsurance, syncEmiToSheet, getMasterFirmNames, getMasterEmployees, onStoreUpdate, checkHasEmi } from '../store/dataStore';
-import { generateVehicleId, generateEmiNo, generateInsuranceId } from '../utils/idGenerator';
+import { getCars, addCar, updateCar, deleteCar, getInsurance, renewInsurance, syncEmiToSheet, getMasterFirmNames, getMasterEmployees, onStoreUpdate, checkHasEmi, nextEmiNo } from '../store/dataStore';
+import { generateVehicleId, generateInsuranceId } from '../utils/idGenerator';
 import { formatDate, today, calcInsuranceRenewal, calcEarliestCoverRenewal, toInputDate, calcEmiDetails } from '../utils/dateUtils';
 import { validateForm, required, phone, positiveNumber } from '../utils/validators';
 import { FUEL_TYPES, ITEMS_PER_PAGE } from '../constants';
@@ -616,7 +616,7 @@ const CarForm = ({ car, cars, onClose, onSaved }) => {
         processedForm.hasEmi = true;
         processedForm.emiStatus = 'Yes';
         if (!processedForm.emiNo) {
-          processedForm.emiNo = form.emiNo || generateEmiNo(cars);
+          processedForm.emiNo = form.emiNo || nextEmiNo(cars);
         }
         const emiCalc = calcEmiDetails(processedForm);
         processedForm.paidEmiAmount = processedForm.paidEmiAmount || (emiCalc ? String(emiCalc.paidAmount) : '');
@@ -834,7 +834,7 @@ const CarForm = ({ car, cars, onClose, onSaved }) => {
                   border: '1.5px solid #a7f3d0',
                   boxShadow: '0 1px 3px rgba(5, 150, 105, 0.1)'
                 }}>
-                  EMI No: {form.emiNo || generateEmiNo(cars)}
+                  EMI No: {form.emiNo || nextEmiNo(cars)}
                 </span>
                 <Badge label="EMI Enabled" variant="success" />
               </div>
