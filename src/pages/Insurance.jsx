@@ -5,6 +5,8 @@ import { Shield, Plus, Search, Eye, X, AlertTriangle, CheckCircle, Clock, Car, C
 import toast from 'react-hot-toast';
 import { getCars, getInsurance, addInsurance, updateInsurance, renewInsurance, syncAllFromSheets, onStoreUpdate } from '../store/dataStore';
 import { uploadFileToDrive } from '../api/googleSheetsClient';
+import { applyParsedPolicyToForm } from '../utils/insuranceAutoFill';
+import InsurancePdfAutoFill from '../components/shared/InsurancePdfAutoFill';
 import { calcInsuranceRenewal, calcEarliestCoverRenewal, formatDate, daysUntil, today, toInputDate, parseAnyDate, createTimestamp } from '../utils/dateUtils';
 import { generateId, generateInsuranceId, generateRenewalId } from '../utils/idGenerator';
 import { validateForm, required } from '../utils/validators';
@@ -100,6 +102,16 @@ const InsuranceForm = ({ cars, existingInsurance, editPolicy = null, initialCar 
   const [selectedCar, setSelectedCar] = useState(() => isEdit
     ? cars.find(c => c.vehicleId === editPolicy.vehicleId) || null
     : initialCar);
+
+  const handlePolicyExtracted = ({ rawData, fileObj, matchedCar }) => {
+    if (matchedCar && !isEdit) setSelectedCar(matchedCar);
+    setForm(f => {
+      const merged = applyParsedPolicyToForm(f, rawData, isEdit ? null : matchedCar);
+      merged.copyOfInsurance = fileObj;
+      return merged;
+    });
+    setErrors({});
+  };
 
   const set = (field, value) => {
     setForm(f => {
@@ -228,6 +240,14 @@ const InsuranceForm = ({ cars, existingInsurance, editPolicy = null, initialCar 
 
   return (
     <form onSubmit={handleSubmit}>
+      <InsurancePdfAutoFill
+        cars={cars}
+        disabled={saving}
+        autoMatchVehicle={!isEdit}
+        selectedVehicle={selectedCar}
+        onExtracted={handlePolicyExtracted}
+      />
+
       <div className="form-section-header">
         <div className="form-section-icon"><Car size={18} strokeWidth={2.2} /></div>
         <div className="form-section-title">Vehicle Selection</div>

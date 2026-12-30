@@ -212,6 +212,11 @@ function doPost(e) {
       return createJsonResponse(uploadResult);
     }
 
+    // ─── 0B. AI INSURANCE POLICY PDF AUTO-FILL (GEMINI FREE TIER) ───
+    if (action === 'parse_insurance_pdf') {
+      return createJsonResponse(handleParseInsurancePdf(ss, token, fileData, mimeType, filename));
+    }
+
     if (!sheetName) return createJsonResponse({ status: 'error', message: 'sheetName is required' });
 
     let sheet = ss.getSheetByName(sheetName);
@@ -2757,5 +2762,146 @@ function handleSyncAllUsers(sheet, userList) {
     message: `Login Page sheet updated with ${userList.length} users.`,
     headers: LOGIN_HEADERS,
     rowCount: lastRow
+  };
+}
+
+// ─── AI INSURANCE POLICY PDF PARSER (Key stored ONLY in Script Properties) ────
+function handleParseInsurancePdf(ss, token, fileData, mimeType, filename) {
+  const auth = handleGetCurrentUser(ss, token);
+  if (!auth || auth.status !== 'success') {
+    return { status: 'unauthorized', message: 'Please sign in again before using PDF Auto-Fill.' };
+  }
+  if (!fileData || typeof fileData !== 'string') {
+    return { status: 'error', message: 'No PDF or image file received.' };
+  }
+  const props = PropertiesService.getScriptProperties();
+  const apiKey = String(props.getProperty('GEMINI_API_KEY') || '').trim();
+  if (!apiKey) {
+    return {
+      status: 'error',
+      code: 'MISSING_API_KEY',
+      message: 'GEMINI_API_KEY is not configured in Apps Script Project Settings -> Script Properties.'
+    };
+  }
+  const model = String(props.getProperty('GEMINI_MODEL') || 'gemini-3.8-flash').trim();
+
+  let cleanBase64 = fileData.trim();
+  let detectedMime = String(mimeType || 'application/pdf').trim().toLowerCase();
+  const dataUrlMatch = /^data:([^;]+);base64,(.+)$/s.exec(cleanBase64);
+  if (dataUrlMatch) {
+    detectedMime = dataUrlMatch[1].trim().toLowerCase();
+    cleanBase64 = dataUrlMatch[2].replace(/\s+/g, '');
+  } else {
+    cleanBase64 = cleanBase64.replace(/\s+/g, '');
+  }
+  if (detectedMime !== 'application/pdf' && detectedMime.indexOf('image/') !== 0) {
+    return { status: 'error', message: 'Unsupported file type. Upload a PDF or image (JPG/PNG/WEBP).' };
+  }
+  // Keep inline payload safely within Apps Script & Gemini inline limits (~14 MB raw).
+  if (cleanBase64.length > 19000000) {
+    return { status: 'error', message: 'File is too large for Auto-Fill (max ~14 MB). Please upload a compressed PDF.' };
+  }
+
+  const prompt = [
+    'You are an expert Indian motor insurance policy parser.',
+    'Extract values from this motor insurance policy PDF/image (any insurer: Oriental, ICICI Lombard, HDFC ERGO, Bajaj Allianz, Tata AIG, New India, National, United India, Go Digit, Acko, Reliance, SBI General, etc.).',
+    'Return ONLY valid JSON matching the exact schema below. Do NOT guess missing fields; use "" for unknown strings, null for unknown numbers, and false for add-ons not opted.',
+    'CRITICAL ACCOUNTING RULES:',
+    '- basicPremium: NET Basic Own Damage (OD) premium AFTER insurer/OD/SIP discounts, BEFORE Add-Ons and BEFORE NCB discount.',
+    '- addOnPremium: NET Add-On covers premium AFTER any add-on / nil-dep discounts (exclude Basic OD and Liability).',
+    '- premiumOfNcb: NCB (No Claim Bonus) discount amount as a positive number (e.g., 2940.20).',
+    '- thirdPartyPremium: Liability / TP total EXCLUDING Owner-Driver CPA (i.e., Basic TP + Unnamed Passenger PA + LL Paid Driver).',
+    '- paPremium: Compulsory PA Cover for Owner-Driver (CPA) premium only.',
+    '- taxAmount: Total GST (IGST or CGST+SGST).',
+    '- totalPremiumAmount: Final payable Total Amount printed on policy (including GST & stamp duty rounding).',
+    '- Dates MUST be YYYY-MM-DD format.',
+    '- If Package/Bundled 1-year policy has one Period of Insurance, set policyStartDate, odStartDate, tpStartDate, paStartDate (if PA opted) to start date and matching end dates, with tenure "1".',
+    '- If New car bundled policy has 1-year OD and 3-year TP, set odTenure "1" and tpTenure "3" with respective dates.',
+    '- Set hasOwnDamage / hasThirdParty / hasPaCover to "Yes" or "No".',
+    '- Check add-on flags ONLY if explicitly included/opted in the Schedule of Premium or Policy Schedule.',
+    '- Put helpful clarifications (like stamp duty rounding, insurer discount math, or missing data) into "notes".',
+    'JSON Schema:',
+    '{',
+    '  "nameOfCompany": "", "policyNo": "", "registrationNo": "", "engineNo": "", "chassisNo": "", "vehicleName": "",',
+    '  "policyStartDate": "YYYY-MM-DD",',
+    '  "hasOwnDamage": "Yes", "odTenure": "1", "odStartDate": "", "odEndDate": "",',
+    '  "hasThirdParty": "Yes", "tpTenure": "1", "tpPolicyNo": "", "tpStartDate": "", "tpEndDate": "", "tppdLimit": "750000",',
+    '  "hasPaCover": "Yes", "paTenure": "1", "paCoverType": "Owner-Driver CPA (₹15 Lakhs)", "paSumInsured": "1500000", "paPremium": null, "paStartDate": "", "paEndDate": "",',
+    '  "idvValue": null, "basicPremium": null, "addOnPremium": null, "thirdPartyPremium": null, "premiumOfNcb": null, "taxAmount": null, "totalPremiumAmount": null,',
+    '  "claimedLastYear": "No", "policyInclusiveOfNcb": "No", "cashlessPolicy": "Yes",',
+    '  "depreciationReimbursement": false, "engineSecure": false, "consumableExpenses": false, "personalBelonging": false,',
+    '  "roadsideAssistance": false, "keyReplacement": false, "returnToInvoice": false, "emergencyTransportHotel": false,',
+    '  "notes": ""',
+    '}'
+  ].join('\n');
+
+  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
+  const payload = {
+    contents: [{
+      parts: [
+        { text: prompt },
+        { inline_data: { mime_type: detectedMime, data: cleanBase64 } }
+      ]
+    }],
+    generationConfig: {
+      temperature: 0,
+      responseMimeType: 'application/json'
+    }
+  };
+
+  let res;
+  try {
+    res = UrlFetchApp.fetch(endpoint, {
+      method: 'post',
+      contentType: 'application/json',
+      headers: { 'x-goog-api-key': apiKey },
+      payload: JSON.stringify(payload),
+      muteHttpExceptions: true
+    });
+  } catch (err) {
+    return { status: 'error', message: 'Failed to contact Gemini API: ' + (err.message || err) };
+  }
+
+  const code = res.getResponseCode();
+  const bodyText = res.getContentText() || '';
+  if (code === 429) {
+    return {
+      status: 'error',
+      code: 'RATE_LIMITED',
+      message: 'Free-tier Gemini quota limit reached. Wait 1 minute and try again, or fill manually.'
+    };
+  }
+  if (code < 200 || code >= 300) {
+    let detail = bodyText.slice(0, 240);
+    try {
+      const errJson = JSON.parse(bodyText);
+      if (errJson && errJson.error && errJson.error.message) detail = errJson.error.message;
+    } catch (e) {}
+    return { status: 'error', message: 'Gemini API error (' + code + '): ' + detail };
+  }
+
+  let parsedEnvelope;
+  try {
+    parsedEnvelope = JSON.parse(bodyText);
+  } catch (e) {
+    return { status: 'error', message: 'Unexpected non-JSON response from Gemini API.' };
+  }
+
+  const parts = (((parsedEnvelope.candidates || [])[0] || {}).content || {}).parts || [];
+  const rawText = parts.map(p => p.text || '').join('').trim();
+  const cleanedJson = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+
+  let extracted;
+  try {
+    extracted = JSON.parse(cleanedJson);
+  } catch (e) {
+    return { status: 'error', message: 'Could not parse policy details cleanly. Please enter values manually.' };
+  }
+
+  return {
+    status: 'success',
+    model: model,
+    filename: filename || 'policy.pdf',
+    data: extracted
   };
 }

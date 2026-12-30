@@ -8,7 +8,7 @@
     "build": "vite build",
     "lint": "oxlint",
     "test:emi": "node --experimental-vm-modules --test tests/emiSync.test.js tests/emiWorkflow.test.js",
-    "test": "node --experimental-vm-modules --test tests/emiSync.test.js tests/emiWorkflow.test.js tests/sheetRoundTrip.test.js tests/challanWorkflow.test.js tests/fastagWorkflow.test.js tests/dashboardMetrics.test.js tests/securityAuth.test.js",
+    "test": "node --experimental-vm-modules --test tests/emiSync.test.js tests/emiWorkflow.test.js tests/sheetRoundTrip.test.js tests/challanWorkflow.test.js tests/fastagWorkflow.test.js tests/dashboardMetrics.test.js tests/securityAuth.test.js tests/insuranceAutoFill.test.js",
     "preview": "vite preview"
   },
   "dependencies": {

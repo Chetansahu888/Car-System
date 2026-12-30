@@ -20,6 +20,8 @@ import EmptyState from '../components/ui/EmptyState';
 import FileUpload from '../components/ui/FileUpload';
 import ReadOnlyNotice from '../components/shared/ReadOnlyNotice';
 import SpeedingCarLoader from '../components/ui/SpeedingCarLoader';
+import InsurancePdfAutoFill from '../components/shared/InsurancePdfAutoFill';
+import { applyParsedPolicyToForm } from '../utils/insuranceAutoFill';
 import { openDocument } from '../utils/fileUtils';
 
 const EMPTY_FORM = {
@@ -1090,6 +1092,33 @@ const CarForm = ({ car, cars, onClose, onSaved }) => {
               </div>
               <Badge label="Insurance Linked" variant="success" />
             </div>
+
+            {/* AI Auto-Fill from Policy PDF (shown whenever Insurance = Yes) */}
+            <InsurancePdfAutoFill
+              cars={cars}
+              disabled={saving}
+              autoMatchVehicle={false}
+              compact={true}
+              onExtracted={({ rawData, normalized, fileObj }) => {
+                setInsForm(f => applyParsedPolicyToForm(f, rawData));
+                setForm(f => ({
+                  ...f,
+                  nameOfCompany: normalized.nameOfCompany || f.nameOfCompany,
+                  dateOfInsurance: normalized.date || f.dateOfInsurance,
+                  registrationNo: f.registrationNo || normalized.registrationNo || '',
+                  engineNo: f.engineNo || normalized.engineNo || '',
+                  chassisNo: f.chassisNo || normalized.chassisNo || '',
+                  copyOfInsurance: fileObj,
+                }));
+                setErrors(prev => {
+                  const next = { ...prev };
+                  if (normalized.nameOfCompany) delete next.insuranceCompany;
+                  if (normalized.date) delete next.insuranceDate;
+                  if (normalized.registrationNo) delete next.registrationNo;
+                  return next;
+                });
+              }}
+            />
 
             {/* Insurance Core Fields: Company, Date, Agent Name */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 16, marginBottom: 24 }}>
