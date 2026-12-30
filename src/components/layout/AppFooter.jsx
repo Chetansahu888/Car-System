@@ -16,21 +16,19 @@ export default function AppFooter({ variant = 'layout' }) {
 
   return (
     <footer className={`app-footer no-print ${variant === 'login' ? 'app-footer-login' : ''}`}>
-      <span>© {currentYear} Passary Car System</span>
+      <span className="app-footer-text">© {currentYear} Passary Car System</span>
       <span className="app-footer-sep" aria-hidden="true">•</span>
-      <span>
-        Developed by{' '}
-        <a
-          href="https://github.com/dhruwtiger099"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="app-footer-link"
-          title="Open dhruwtiger099 on GitHub"
-        >
-          <GitHubIcon />
-          <span>dhruwtiger099</span>
-        </a>
-      </span>
+      <span className="app-footer-text">Developed by</span>
+      <a
+        href="https://github.com/dhruwtiger099"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="app-footer-link"
+        title="Open Bhupendra Dhruw on GitHub"
+      >
+        <GitHubIcon />
+        <span>Bhupendra Dhruw</span>
+      </a>
     </footer>
   );
 }

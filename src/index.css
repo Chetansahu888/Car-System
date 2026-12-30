@@ -1870,15 +1870,26 @@ form:has(input[autocomplete="current-password"]) button[type="submit"] { backgro
   display: flex;
   align-items: center;
   justify-content: center;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-wrap: nowrap;
+  gap: 6px;
   padding: 14px 28px;
   margin-top: auto;
   border-top: 1px solid var(--theme-line, #e5ece1);
   background: rgba(255, 255, 255, 0.72);
   font-size: 12.5px;
+  line-height: 1.2;
   color: #64748b;
   letter-spacing: 0.01em;
+}
+
+.app-footer-text,
+.app-footer-sep,
+.app-footer-link {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12.5px;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .app-footer-login {
@@ -1895,24 +1906,33 @@ form:has(input[autocomplete="current-password"]) button[type="submit"] { backgro
 }
 
 .app-footer-link {
-  display: inline-flex;
-  align-items: center;
   gap: 5px;
   color: var(--primary-emerald, #047857);
   font-weight: 700;
   text-decoration: none;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid transparent;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  padding: 0 4px;
+  border-radius: 6px;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.app-footer-link svg {
+  display: block;
+  flex-shrink: 0;
 }
 
 .app-footer-link:hover {
   color: #065f46;
   background: #edf7ed;
-  border-color: #c6e2c7;
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+@media (max-width: 520px) {
+  .app-footer {
+    flex-wrap: wrap;
+    padding: 12px 14px;
+    row-gap: 4px;
+  }
 }
 
 @media print {
