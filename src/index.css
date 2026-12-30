@@ -1865,6 +1865,56 @@ form:has(input[autocomplete="current-password"]) button[type="submit"] { backgro
   .claim-form-stepper > div > span + span { display: none; }
 }
 
+/* ─── App Footer (Copyright & GitHub Link) ──────────────────────────────────── */
+.app-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 28px;
+  margin-top: auto;
+  border-top: 1px solid var(--theme-line, #e5ece1);
+  background: rgba(255, 255, 255, 0.72);
+  font-size: 12.5px;
+  color: #64748b;
+  letter-spacing: 0.01em;
+}
+
+.app-footer-login {
+  margin-top: 0;
+  border-top: none;
+  background: transparent;
+  padding: 4px 12px;
+  position: relative;
+  z-index: 10;
+}
+
+.app-footer-sep {
+  color: #cbd5e1;
+}
+
+.app-footer-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--primary-emerald, #047857);
+  font-weight: 700;
+  text-decoration: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.app-footer-link:hover {
+  color: #065f46;
+  background: #edf7ed;
+  border-color: #c6e2c7;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 @media print {
   html, body, #root {
     background: #fff !important;

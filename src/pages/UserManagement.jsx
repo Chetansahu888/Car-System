@@ -13,7 +13,8 @@ import Modal from '../components/ui/Modal';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
 import Badge from '../components/ui/Badge';
 import EmptyState from '../components/ui/EmptyState';
-import WorkflowGuide from '../components/shared/WorkflowGuide';
+import Pagination from '../components/ui/Pagination';
+import { ITEMS_PER_PAGE } from '../constants';
 
 const EMPTY_USER = {
   name: '',
@@ -39,6 +40,7 @@ export default function UserManagement() {
   const { users, currentUser, addUser, updateUser, deleteUser, syncWithSheetNow } = useAuth();
   
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
   const [modal, setModal] = useState(null); // 'add' | 'edit'
   const [selectedUser, setSelectedUser] = useState(null);
   const [form, setForm] = useState({ ...EMPTY_USER });
@@ -203,6 +205,9 @@ export default function UserManagement() {
     const q = search.toLowerCase();
     return !q || u.name?.toLowerCase().includes(q) || u.email?.toLowerCase().includes(q) || u.department?.toLowerCase().includes(q);
   });
+  const totalPages = Math.max(1, Math.ceil(filteredUsers.length / ITEMS_PER_PAGE));
+  const currentPage = Math.min(page, totalPages);
+  const pagedUsers = filteredUsers.slice((currentPage - 1) * ITEMS_PER_PAGE, currentPage * ITEMS_PER_PAGE);
 
   return (
     <div>
@@ -240,7 +245,7 @@ export default function UserManagement() {
               className="search-input"
               placeholder="Search users by name, email, department..."
               value={search}
-              onChange={e => setSearch(e.target.value)}
+              onChange={e => { setSearch(e.target.value); setPage(1); }}
             />
           </div>
           <div style={{ marginLeft: 'auto', fontSize: 13, color: '#64748b', fontWeight: 600 }}>
@@ -274,7 +279,7 @@ export default function UserManagement() {
                 </tr>
               </thead>
               <tbody>
-                {filteredUsers.map(user => {
+                {pagedUsers.map(user => {
                   const isAdmin = user.role === 'admin';
                   let fullCount = 0;
                   let viewCount = 0;
@@ -486,9 +491,14 @@ export default function UserManagement() {
             </table>
           )}
         </div>
+        <Pagination
+          currentPage={currentPage}
+          totalPages={totalPages}
+          onPageChange={setPage}
+          totalItems={filteredUsers.length}
+          itemsPerPage={ITEMS_PER_PAGE}
+        />
       </div>
-
-      <WorkflowGuide />
 
       {/* User Add / Edit Modal */}
       {modal && (

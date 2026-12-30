@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import Sidebar from './Sidebar';
 import Header from './Header';
+import AppFooter from './AppFooter';
 
 const Layout = ({ children }) => {
   const [collapsed, setCollapsed] = useState(false);
@@ -24,6 +25,7 @@ const Layout = ({ children }) => {
         <main className="page-content">
           {children}
         </main>
+        <AppFooter />
       </div>
     </div>
   );

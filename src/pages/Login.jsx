@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { Lock, Mail, Eye, EyeOff, ArrowRight } from 'lucide-react';
+import AppFooter from '../components/layout/AppFooter';
 import toast from 'react-hot-toast';
 
 export default function Login() {
@@ -45,8 +46,10 @@ export default function Login() {
       minHeight: '100vh',
       width: '100vw',
       display: 'flex',
+      flexDirection: 'column',
       alignItems: 'center',
       justifyContent: 'center',
+      gap: 18,
       background: '#f5f6f8',
       padding: '24px 16px',
       position: 'relative',
@@ -253,6 +256,7 @@ export default function Login() {
           </form>
         </div>
       </div>
+      <AppFooter variant="login" />
     </div>
   );
 }

@@ -1330,15 +1330,13 @@ const VehicleOnEmi = () => {
         </div>
 
         {/* Pagination */}
-        {totalPages > 1 && (
-          <div style={{ padding: '16px 20px', borderTop: '1px solid #f1f5f9' }}>
-            <Pagination
-              currentPage={page}
-              totalPages={totalPages}
-              onPageChange={setPage}
-            />
-          </div>
-        )}
+        <Pagination
+          currentPage={page}
+          totalPages={Math.max(1, totalPages)}
+          onPageChange={setPage}
+          totalItems={showingCompleted ? completedGroups.length : filteredCars.length}
+          itemsPerPage={ITEMS_PER_PAGE}
+        />
       </div>
 
       {/* ─── MODALS ─── */}
