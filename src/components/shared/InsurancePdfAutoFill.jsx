@@ -1,5 +1,5 @@
 // components/shared/InsurancePdfAutoFill.jsx
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { Sparkles, Upload, RefreshCw, CheckCircle, X, Settings } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../../context/AuthContext';
@@ -30,6 +30,16 @@ export default function InsurancePdfAutoFill({
   const [parserUrlDraft, setParserUrlDraft] = useState(() => (hasCustomPdfParserUrl() ? getPdfParserUrl() : ''));
   const [testingParser, setTestingParser] = useState(false);
   const pdfInputRef = useRef(null);
+  const abortRef = useRef(null);
+
+  useEffect(() => () => {
+    abortRef.current?.abort();
+  }, []);
+
+  const handleCancelParse = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+  };
 
   const handleSaveParserUrl = async () => {
     const trimmed = parserUrlDraft.trim();
@@ -73,6 +83,8 @@ export default function InsurancePdfAutoFill({
       return;
     }
 
+    const controller = new AbortController();
+    abortRef.current = controller;
     setParsingPdf(true);
     setParseStatus('Preparing policy...');
     setElapsedSec(0);
@@ -109,8 +121,16 @@ export default function InsurancePdfAutoFill({
         }
       }
 
+      if (controller.signal.aborted) return;
       setParseStatus('Reading policy...');
-      const res = await parseInsurancePdf(payloadDataUrl, file.name, file.type || 'application/pdf');
+      const res = await parseInsurancePdf(payloadDataUrl, file.name, file.type || 'application/pdf', {
+        signal: controller.signal,
+        timeoutMs: 45000,
+      });
+      if (res?.status === 'cancelled') {
+        toast('Auto-fill cancelled.');
+        return;
+      }
       if (res?.status !== 'success' || !res?.data) {
         const msg = res?.message || 'Could not auto-fill from this PDF. Please enter manually.';
         setAutoFillError(msg);
@@ -167,6 +187,7 @@ export default function InsurancePdfAutoFill({
       toast.error(msg);
     } finally {
       clearInterval(timer);
+      if (abortRef.current === controller) abortRef.current = null;
       setParsingPdf(false);
       setParseStatus('');
     }
@@ -218,6 +239,16 @@ export default function InsurancePdfAutoFill({
               style={{ padding: '8px 10px', display: 'inline-flex', alignItems: 'center', gap: 5 }}
             >
               <Settings size={15} />
+            </button>
+          )}
+          {parsingPdf && (
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={handleCancelParse}
+              style={{ whiteSpace: 'nowrap', color: '#991b1b', borderColor: '#fecaca' }}
+            >
+              Cancel
             </button>
           )}
           <button

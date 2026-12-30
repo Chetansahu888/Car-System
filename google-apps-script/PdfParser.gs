@@ -215,18 +215,18 @@ function handleStandaloneParseInsurancePdf(token, fileData, mimeType, filename) 
   var lastCode = 0;
   var lastBody = '';
   var attemptErrors = [];
+  var MAX_TOTAL_MS = 38000;
   for (var i = 0; i < candidateModels.length; i++) {
+    if (i > 0 && (Date.now() - startedAt) >= MAX_TOTAL_MS) {
+      attemptErrors.push('Stopped after ' + Math.round((Date.now() - startedAt) / 1000) + 's time budget');
+      break;
+    }
     model = candidateModels[i];
     var tryLowThinking = model.indexOf('3.8') >= 0 || model.indexOf('3.6') >= 0;
     try {
       res = callGemini(model, tryLowThinking);
       if (tryLowThinking && res.getResponseCode() === 400 && String(res.getContentText() || '').toLowerCase().indexOf('thinking') >= 0) {
         res = callGemini(model, false);
-      }
-      // Retry once after a short backoff on transient 503 high-demand spike on primary model.
-      if (i === 0 && res.getResponseCode() === 503 && typeof Utilities !== 'undefined' && Utilities.sleep) {
-        Utilities.sleep(1200);
-        res = callGemini(model, tryLowThinking);
       }
     } catch (err) {
       lastCode = 0;
