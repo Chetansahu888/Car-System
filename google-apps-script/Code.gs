@@ -139,18 +139,22 @@ function doGet(e) {
     }
 
     if (action === 'ping') {
-      const sheetsList = ss.getSheets().map(s => s.getName());
+      const sheetsList = ss.getSheets().map(s => s.getName()).filter(name => !isLoginSheetName(name));
       return createJsonResponse({
         status: 'ok',
         message: 'Google Sheet & Google Drive connected successfully!',
         availableSheets: sheetsList,
         spreadsheetName: ss.getName(),
         driveFolderId: DRIVE_FOLDER_ID,
+        authVersion: 2,
         timestamp: formatCustomTimestamp()
       });
     }
 
     if (sheetName) {
+      if (isLoginSheetName(sheetName)) {
+        return createJsonResponse({ status: 'error', message: 'Access denied. Login sheet cannot be read publicly.' });
+      }
       const sheet = ss.getSheetByName(sheetName);
       if (!sheet) return createJsonResponse({ status: 'error', message: `Sheet "${sheetName}" not found` });
       return createJsonResponse({ status: 'success', sheet: sheetName, data: getSheetDataSmart(sheet) });
@@ -158,6 +162,7 @@ function doGet(e) {
 
     const allData = {};
     ss.getSheets().forEach(sheet => {
+      if (isLoginSheetName(sheet.getName())) return; // NEVER expose user credentials via public GET
       allData[sheet.getName()] = getSheetDataSmart(sheet);
     });
     return createJsonResponse({ status: 'success', data: allData });
@@ -175,7 +180,30 @@ function doPost(e) {
       body = JSON.parse(e.postData.contents);
     }
 
-    const { action, sheetName, data, keyField, keyValue, fileData, filename, mimeType } = body;
+    const { action, sheetName, data, keyField, keyValue, fileData, filename, mimeType, token, email, password } = body;
+
+    // ─── 0A. SECURE SERVER-SIDE AUTH & USER MANAGEMENT ───
+    if (action === 'login') {
+      return createJsonResponse(handleUserLogin(ss, email || data?.email, password !== undefined ? password : data?.password));
+    }
+    if (action === 'logout') {
+      return createJsonResponse(handleUserLogout(token));
+    }
+    if (action === 'get_me') {
+      return createJsonResponse(handleGetCurrentUser(ss, token));
+    }
+    if (action === 'get_users') {
+      return createJsonResponse(handleGetUsers(ss, token));
+    }
+    if (action === 'add_user') {
+      return createJsonResponse(handleAddUser(ss, token, data));
+    }
+    if (action === 'update_user') {
+      return createJsonResponse(handleUpdateUser(ss, token, keyValue || data?.User || data?.email, data));
+    }
+    if (action === 'delete_user') {
+      return createJsonResponse(handleDeleteUser(ss, token, keyValue || data?.User || data?.email));
+    }
 
     // ─── 0. DIRECT FILE UPLOAD ───
     if (action === 'upload_file') {
@@ -267,43 +295,14 @@ function doPost(e) {
       }
     }
 
-    // ─── SPECIAL 0.5: SYNC ALL USERS / INIT LOGIN PAGE ───
-    if ((action === 'sync_all_users' || action === 'init_login_sheet') && (sheetName.toLowerCase().includes('login') || sheetName.toLowerCase().includes('user'))) {
-      const LOGIN_HEADERS = [
-        'Timestamp', 'Name', 'User', 'Password', 'Role', 'Department',
-        'Dashboard', 'Purchase Car', 'Vehicle on EMI', 'Challan', 'Fastag', 'Insurance', 'Car Repair',
-        'Accident / Claims', 'Vendor Offers', 'Approvals', 'Delivery Of Car', 'Payment', 'Car Report'
-      ];
-      const userList = Array.isArray(data) ? data : (body.users || (data ? [data] : []));
-      sheet.clear();
-      sheet.appendRow(LOGIN_HEADERS);
-      sheet.getRange(1, 1, 1, LOGIN_HEADERS.length)
-        .setFontWeight('bold')
-        .setBackground('#059669')
-        .setFontColor('#ffffff')
-        .setHorizontalAlignment('center');
-      sheet.setFrozenRows(1);
-
-      userList.forEach(u => {
-        if (!u) return;
-        const rowVals = LOGIN_HEADERS.map(h => {
-          const v = findValueByHeader(u, h);
-          return v !== undefined && v !== null ? v : '';
-        });
-        sheet.appendRow(rowVals);
-      });
-
-      const lastRow = sheet.getLastRow();
-      if (lastRow > 1) {
-        sheet.getRange(2, 1, lastRow - 1, LOGIN_HEADERS.length).setFontSize(10).setVerticalAlignment('middle');
+    // ─── SPECIAL 0.5: BLOCK UNAUTHENTICATED ACCESS TO LOGIN PAGE SHEET ───
+    if (isLoginSheetName(sheetName) || isLoginSheetName(sheet.getName())) {
+      if (action === 'sync_all_users' || action === 'init_login_sheet') {
+        const adminCheck = requireAdminSession(ss, token);
+        if (!adminCheck.ok) return createJsonResponse({ status: 'unauthorized', message: adminCheck.message });
+        return createJsonResponse(handleSyncAllUsers(sheet, Array.isArray(data) ? data : (body.users || (data ? [data] : []))));
       }
-
-      return createJsonResponse({
-        status: 'success',
-        message: `Login Page sheet populated with ${userList.length} users and all step columns!`,
-        headers: LOGIN_HEADERS,
-        rowCount: lastRow
-      });
+      return createJsonResponse({ status: 'unauthorized', message: 'Admin authentication required to modify Login Page.' });
     }
 
     const isPaymentWrite = sheet.getName().trim().toLowerCase() === 'payment' && (action === 'add' || action === 'update');
@@ -2397,4 +2396,352 @@ function getSheetDataSmart(sheet) {
 
 function createJsonResponse(data) {
   return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// ─── SECURE SERVER-SIDE AUTH & LOGIN PAGE HELPERS ─────────────────────────────
+const AUTH_SESSION_PREFIX = 'AUTH_SESS_';
+const AUTH_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const AUTH_PAGE_STEPS = [
+  ['dashboard', 'Dashboard'],
+  ['purchase_car', 'Purchase Car'],
+  ['vehicle_emi', 'Vehicle on EMI'],
+  ['challans', 'Challan'],
+  ['fastag', 'Fastag'],
+  ['insurance', 'Insurance'],
+  ['car_repair', 'Car Repair'],
+  ['accident_claims', 'Accident / Claims'],
+  ['vendor_offers', 'Vendor Offers'],
+  ['approvals', 'Approvals'],
+  ['delivery', 'Delivery Of Car'],
+  ['payment', 'Payment'],
+  ['report', 'Car Report'],
+];
+const LOGIN_HEADERS = [
+  'Timestamp', 'Name', 'User', 'Password', 'Role', 'Department',
+  'Dashboard', 'Purchase Car', 'Vehicle on EMI', 'Challan', 'Fastag', 'Insurance', 'Car Repair',
+  'Accident / Claims', 'Vendor Offers', 'Approvals', 'Delivery Of Car', 'Payment', 'Car Report'
+];
+
+function isLoginSheetName(name) {
+  const n = normalizeKey(name);
+  return n === 'loginpage' || n === 'login' || n === 'users' || n === 'useraccounts' || n.indexOf('login') !== -1;
+}
+
+function getLoginSheet(ss) {
+  return ss.getSheets().find(s => isLoginSheetName(s.getName())) || null;
+}
+
+function getAuthStore() {
+  if (typeof PropertiesService !== 'undefined' && PropertiesService.getScriptProperties) {
+    return PropertiesService.getScriptProperties();
+  }
+  return null;
+}
+
+function saveAuthSession(token, session) {
+  const store = getAuthStore();
+  if (store) {
+    try {
+      const all = store.getProperties();
+      const now = Date.now();
+      Object.keys(all).forEach(k => {
+        if (k.indexOf(AUTH_SESSION_PREFIX) === 0) {
+          try {
+            const parsed = JSON.parse(all[k]);
+            if (!parsed || !parsed.expiresAt || parsed.expiresAt < now) store.deleteProperty(k);
+          } catch (err) {
+            store.deleteProperty(k);
+          }
+        }
+      });
+    } catch (err) {}
+    store.setProperty(AUTH_SESSION_PREFIX + token, JSON.stringify(session));
+  }
+}
+
+function readAuthSession(token) {
+  const clean = String(token || '').trim();
+  if (!clean) return null;
+  const store = getAuthStore();
+  if (!store) return null;
+  const raw = store.getProperty(AUTH_SESSION_PREFIX + clean);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.email || !parsed.expiresAt || parsed.expiresAt < Date.now()) {
+      store.deleteProperty(AUTH_SESSION_PREFIX + clean);
+      return null;
+    }
+    return parsed;
+  } catch (err) {
+    store.deleteProperty(AUTH_SESSION_PREFIX + clean);
+    return null;
+  }
+}
+
+function deleteAuthSession(token) {
+  const clean = String(token || '').trim();
+  if (!clean) return;
+  const store = getAuthStore();
+  if (store) store.deleteProperty(AUTH_SESSION_PREFIX + clean);
+}
+
+function getAuthRowVal(rowObj, keys) {
+  for (let i = 0; i < keys.length; i++) {
+    const target = normalizeKey(keys[i]);
+    const matchKey = Object.keys(rowObj).find(k => normalizeKey(k) === target);
+    if (matchKey !== undefined && rowObj[matchKey] !== undefined && rowObj[matchKey] !== null && String(rowObj[matchKey]).trim() !== '') {
+      return String(rowObj[matchKey]).trim();
+    }
+  }
+  return '';
+}
+
+function sanitizeLoginRow(rowObj, rowIndex) {
+  const email = getAuthRowVal(rowObj, ['User', 'User / Email', 'Email', 'Username']);
+  const name = getAuthRowVal(rowObj, ['Name', 'Full Name']) || (email ? email.split('@')[0] : 'User ' + (rowIndex + 1));
+  const rawPassword = getAuthRowVal(rowObj, ['Password', 'Pass']);
+  if (!email && !rawPassword) return null;
+  const cleanEmail = email.toLowerCase();
+  if (cleanEmail === 'user' || cleanEmail === 'email' || name.toLowerCase() === 'name' || cleanEmail.indexOf('timestamp') !== -1) {
+    return null;
+  }
+
+  const rawRole = getAuthRowVal(rowObj, ['Role']).toLowerCase();
+  const isAdmin = rawRole === 'admin' || rawRole === 'super admin';
+  const role = isAdmin ? 'admin' : 'user';
+  const department = getAuthRowVal(rowObj, ['Department']) || (isAdmin ? 'Management' : 'Operations');
+  const accessibleStr = getAuthRowVal(rowObj, ['Accessible Steps', 'Allowed Steps', 'Access Steps', 'Steps', 'Access']).toLowerCase();
+  const permissions = {};
+
+  AUTH_PAGE_STEPS.forEach(pair => {
+    const stepKey = pair[0];
+    const stepLabel = pair[1];
+    const colVal = getAuthRowVal(rowObj, [stepLabel, stepKey, stepLabel.replace(/\s+/g, '')]).toLowerCase();
+    if (isAdmin) {
+      permissions[stepKey] = 'full';
+    } else if (colVal) {
+      if (['full', 'yes', 'y', '1', 'true', 'write', 'edit', 'all'].indexOf(colVal) !== -1) permissions[stepKey] = 'full';
+      else if (['view', 'read', 'v'].indexOf(colVal) !== -1) permissions[stepKey] = 'view';
+      else if (['none', 'no', 'n', '0', 'false'].indexOf(colVal) !== -1) permissions[stepKey] = 'none';
+      else permissions[stepKey] = 'view';
+    } else if (accessibleStr) {
+      permissions[stepKey] = (accessibleStr.indexOf(stepLabel.toLowerCase()) !== -1 || accessibleStr.indexOf(stepKey) !== -1) ? 'full' : 'none';
+    } else {
+      permissions[stepKey] = 'view';
+    }
+  });
+
+  // Password is NEVER returned to the client.
+  return {
+    id: getAuthRowVal(rowObj, ['id']) || ('user_' + cleanEmail.replace(/[^a-z0-9]/gi, '_')),
+    name: name,
+    email: email.trim(),
+    hasPassword: Boolean(rawPassword),
+    role: role,
+    department: department,
+    avatarColor: isAdmin ? '#059669' : '#2563eb',
+    permissions: permissions,
+    createdAt: getAuthRowVal(rowObj, ['Timestamp', 'createdAt']) || '',
+  };
+}
+
+function getAllLoginEntries(ss) {
+  const sheet = getLoginSheet(ss);
+  if (!sheet) return { sheet: null, headerRowIndex: 1, headers: LOGIN_HEADERS, entries: [] };
+  const rawRows = getSheetDataSmart(sheet);
+  const info = findHeaderRowInfo(sheet);
+  const entries = rawRows.map((rowObj, idx) => {
+    const rawPassword = getAuthRowVal(rowObj, ['Password', 'Pass']);
+    const user = sanitizeLoginRow(rowObj, idx);
+    return user ? { user: user, password: rawPassword, rowIndex: rowObj._row || (info.headerRowIndex + 1 + idx) } : null;
+  }).filter(Boolean);
+  return { sheet: sheet, headerRowIndex: info.headerRowIndex, headers: info.headers, entries: entries };
+}
+
+function requireValidSession(ss, token) {
+  const sess = readAuthSession(token);
+  if (!sess) return { ok: false, message: 'Session expired. Please log in again.' };
+  const info = getAllLoginEntries(ss);
+  const match = info.entries.find(e => e.user.email.toLowerCase() === String(sess.email || '').toLowerCase());
+  if (!match) {
+    deleteAuthSession(token);
+    return { ok: false, message: 'Account no longer exists. Please log in again.' };
+  }
+  return { ok: true, session: sess, entry: match, loginInfo: info };
+}
+
+function requireAdminSession(ss, token) {
+  const check = requireValidSession(ss, token);
+  if (!check.ok) return check;
+  if (check.entry.user.role !== 'admin') {
+    return { ok: false, message: 'Admin access required for this action.' };
+  }
+  return check;
+}
+
+function generateSessionToken() {
+  if (typeof Utilities !== 'undefined' && Utilities.getUuid) {
+    return Utilities.getUuid() + '-' + Utilities.getUuid();
+  }
+  return String(Date.now()) + '-' + Math.random().toString(36).slice(2) + '-' + Math.random().toString(36).slice(2);
+}
+
+function handleUserLogin(ss, email, password) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanPassword = String(password !== undefined && password !== null ? password : '');
+  if (!cleanEmail || !cleanPassword) {
+    return { status: 'error', message: 'Email and password are required.' };
+  }
+  const info = getAllLoginEntries(ss);
+  if (!info.sheet) {
+    return { status: 'error', message: 'Login Page sheet not found.' };
+  }
+  const match = info.entries.find(e => e.user.email.toLowerCase() === cleanEmail);
+  if (!match || !match.password || match.password !== cleanPassword) {
+    return { status: 'error', message: 'Invalid email or password.' };
+  }
+  const token = generateSessionToken();
+  saveAuthSession(token, {
+    email: match.user.email,
+    role: match.user.role,
+    name: match.user.name,
+    expiresAt: Date.now() + AUTH_SESSION_TTL_MS,
+  });
+  return { status: 'success', user: match.user, token: token };
+}
+
+function handleUserLogout(token) {
+  deleteAuthSession(token);
+  return { status: 'success' };
+}
+
+function handleGetCurrentUser(ss, token) {
+  const check = requireValidSession(ss, token);
+  if (!check.ok) return { status: 'unauthorized', message: check.message };
+  return { status: 'success', user: check.entry.user };
+}
+
+function handleGetUsers(ss, token) {
+  const check = requireAdminSession(ss, token);
+  if (!check.ok) return { status: 'unauthorized', message: check.message };
+  return { status: 'success', users: check.loginInfo.entries.map(e => e.user) };
+}
+
+function buildLoginSheetRow(headers, userData, existingPassword) {
+  const rowObj = Object.assign({}, userData || {});
+  const suppliedPassword = getAuthRowVal(rowObj, ['Password', 'Pass']);
+  const finalPassword = suppliedPassword || existingPassword || '';
+  return headers.map(h => {
+    const k = normalizeKey(h);
+    if (k === 'password' || k === 'pass') return finalPassword;
+    if (k === 'timestamp') return getAuthRowVal(rowObj, ['Timestamp', 'createdAt']) || formatCustomTimestamp();
+    const val = findValueByHeader(rowObj, h);
+    return val !== undefined && val !== null ? val : '';
+  });
+}
+
+function handleAddUser(ss, token, data) {
+  const check = requireAdminSession(ss, token);
+  if (!check.ok) return { status: 'unauthorized', message: check.message };
+  const email = getAuthRowVal(data || {}, ['User', 'User / Email', 'Email', 'Username']);
+  const password = getAuthRowVal(data || {}, ['Password', 'Pass']);
+  if (!email) return { status: 'error', message: 'Email address is required.' };
+  if (!password) return { status: 'error', message: 'Password is required for new users.' };
+  const duplicate = check.loginInfo.entries.some(e => e.user.email.toLowerCase() === email.toLowerCase());
+  if (duplicate) return { status: 'error', message: 'A user with this email already exists.' };
+
+  const sheet = check.loginInfo.sheet;
+  const headers = check.loginInfo.headers.length ? check.loginInfo.headers : LOGIN_HEADERS;
+  const rowVals = buildLoginSheetRow(headers, data, '');
+  const nextRow = Math.max(check.loginInfo.headerRowIndex + 1, sheet.getLastRow() + 1);
+  if (nextRow > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), nextRow - sheet.getMaxRows());
+  sheet.getRange(nextRow, 1, 1, headers.length).setValues([rowVals]);
+  const updated = getAllLoginEntries(ss).entries.find(e => e.user.email.toLowerCase() === email.toLowerCase());
+  return { status: 'success', user: updated ? updated.user : null };
+}
+
+function handleUpdateUser(ss, token, targetEmail, data) {
+  const check = requireAdminSession(ss, token);
+  if (!check.ok) return { status: 'unauthorized', message: check.message };
+  const cleanTarget = String(targetEmail || '').trim().toLowerCase();
+  if (!cleanTarget) return { status: 'error', message: 'Target user email is required.' };
+  const match = check.loginInfo.entries.find(e => e.user.email.toLowerCase() === cleanTarget);
+  if (!match) return { status: 'error', message: 'User not found.' };
+
+  const sheet = check.loginInfo.sheet;
+  const headers = check.loginInfo.headers;
+  const existingRow = sheet.getRange(match.rowIndex, 1, 1, headers.length).getValues()[0];
+  headers.forEach((h, i) => {
+    const k = normalizeKey(h);
+    if (k === 'timestamp' && existingRow[i]) return;
+    if (k === 'password' || k === 'pass') {
+      const nextPass = getAuthRowVal(data || {}, ['Password', 'Pass']);
+      if (nextPass) sheet.getRange(match.rowIndex, i + 1).setValue(nextPass);
+      return; // Preserve existing password when left blank!
+    }
+    const val = findValueByHeader(data || {}, h);
+    if (val !== undefined && val !== null && val !== '') {
+      sheet.getRange(match.rowIndex, i + 1).setValue(val);
+    }
+  });
+  const nextEmail = (getAuthRowVal(data || {}, ['User', 'Email']) || match.user.email).toLowerCase();
+  const updated = getAllLoginEntries(ss).entries.find(e => e.user.email.toLowerCase() === nextEmail);
+  return { status: 'success', user: updated ? updated.user : null };
+}
+
+function handleDeleteUser(ss, token, targetEmail) {
+  const check = requireAdminSession(ss, token);
+  if (!check.ok) return { status: 'unauthorized', message: check.message };
+  const cleanTarget = String(targetEmail || '').trim().toLowerCase();
+  if (!cleanTarget) return { status: 'error', message: 'Target user email is required.' };
+  if (cleanTarget === check.entry.user.email.toLowerCase()) {
+    return { status: 'error', message: 'You cannot delete your own logged-in account.' };
+  }
+  const match = check.loginInfo.entries.find(e => e.user.email.toLowerCase() === cleanTarget);
+  if (!match) return { status: 'error', message: 'User not found.' };
+  const adminCount = check.loginInfo.entries.filter(e => e.user.role === 'admin').length;
+  if (match.user.role === 'admin' && adminCount <= 1) {
+    return { status: 'error', message: 'Cannot delete the last remaining Admin account.' };
+  }
+  check.loginInfo.sheet.deleteRow(match.rowIndex);
+  return { status: 'success', deleted: match.user.email };
+}
+
+function handleSyncAllUsers(sheet, userList) {
+  const existingMap = {};
+  if (sheet.getLastRow() > 1) {
+    getSheetDataSmart(sheet).forEach(rowObj => {
+      const em = getAuthRowVal(rowObj, ['User', 'User / Email', 'Email', 'Username']).toLowerCase();
+      const pw = getAuthRowVal(rowObj, ['Password', 'Pass']);
+      if (em && pw) existingMap[em] = pw;
+    });
+  }
+  sheet.clear();
+  sheet.appendRow(LOGIN_HEADERS);
+  sheet.getRange(1, 1, 1, LOGIN_HEADERS.length)
+    .setFontWeight('bold')
+    .setBackground('#059669')
+    .setFontColor('#ffffff')
+    .setHorizontalAlignment('center');
+  sheet.setFrozenRows(1);
+
+  userList.forEach(u => {
+    if (!u) return;
+    const em = getAuthRowVal(u, ['User', 'User / Email', 'Email', 'Username']).toLowerCase();
+    const rowVals = buildLoginSheetRow(LOGIN_HEADERS, u, existingMap[em] || '');
+    sheet.appendRow(rowVals);
+  });
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.getRange(2, 1, lastRow - 1, LOGIN_HEADERS.length).setFontSize(10).setVerticalAlignment('middle');
+  }
+
+  return {
+    status: 'success',
+    message: `Login Page sheet updated with ${userList.length} users.`,
+    headers: LOGIN_HEADERS,
+    rowCount: lastRow
+  };
 }

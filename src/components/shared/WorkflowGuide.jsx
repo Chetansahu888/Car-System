@@ -1,125 +1,368 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BookOpen, Search, ArrowRight, CheckCircle2, FileText, Lock, ChevronDown, Info, ListOrdered } from 'lucide-react';
+import {
+  BookOpen, Search, ArrowRight, CheckCircle2, FileText, Lock,
+  Info, ListOrdered, Sparkles, GitBranch, Compass
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { workflowPages, workflowRoutes } from './workflowGuideData';
+import { workflowPagesEn, workflowRoutesEn } from './workflowGuideDataEn';
+import MermaidDiagram from './MermaidDiagram';
 import './WorkflowGuide.css';
+
+const UI_TEXT = {
+  hi: {
+    subtitle: 'पूरा सिस्टम आसान Mermaid diagram और step-by-step हिंदी निर्देशों के साथ समझें।',
+    badge: (n) => `${n} pages · हिंदी`,
+    rules: [
+      ['सही गाड़ी पहचानें', 'Vehicle ID (CAR-xxxx) या Reg. No. मिलाकर ही entry करें।'],
+      ['Document देखकर भरें', '* वाले जरूरी fields और तारीख/रकम paper से मिलाएँ।'],
+      ['Send और Paid अलग हैं', 'Actual = queue में भेजा · Paid = Sheet से payment confirm हुआ।'],
+    ],
+    pickFlow: 'कौन-सा काम समझना है? एक flow चुनें:',
+    diagramSuffix: 'Complete Workflow Diagram',
+    flowPages: 'इस flow के pages खोलें:',
+    searchPlaceholder: 'Page या काम खोजें…',
+    searchAria: 'Workflow guide में खोजें',
+    allPages: 'सभी PAGES',
+    noResults: 'इस नाम से कोई page नहीं मिला।',
+    openPage: 'Page खोलें',
+    adminOnly: 'Admin का काम',
+    askAdmin: 'Access के लिए admin से कहें',
+    viewOnlyNotice: 'आपके पास इस page का View Only access है। Entry बदलने के लिए Full access चाहिए।',
+    miniSuffix: 'एक नज़र में Flow',
+    whenTitle: 'कब खोलें?',
+    readyTitle: 'क्या तैयार रखें?',
+    stepsTitle: 'कदम-दर-कदम कैसे करें (Steps)',
+    fieldsTitle: 'Form में क्या भरना है?',
+    insuranceLink: 'Insurance की हर field और भरे हुए examples की पूरी guide खोलें',
+    exampleTitle: 'आसान उदाहरण',
+    resultTitle: 'Save / Submit के बाद क्या होगा?',
+    nextLabel: 'अगला संबंधित page:',
+    empty: 'निर्देश देखने के लिए search बदलें या ऊपर कोई flow चुनें।',
+    footer: 'यह guide पढ़ने से कोई entry save या change नहीं होती। असली काम संबंधित page पर करें।',
+    claimStages: ['Claim of Accident', 'Process of Claim', 'Claim Settlement', 'Claim Amount Received'],
+  },
+  en: {
+    subtitle: 'Understand the entire fleet system with clear Mermaid diagrams and step-by-step guides.',
+    badge: (n) => `${n} pages · English`,
+    rules: [
+      ['Match the exact vehicle', 'Always confirm Vehicle ID (CAR-xxxx) or Reg. No. before saving.'],
+      ['Verify from documents', 'Check * required fields, dates, and amounts against official papers.'],
+      ['Sent ≠ Paid', 'Actual = sent to queue · Paid = confirmed in the Payment sheet.'],
+    ],
+    pickFlow: 'Which workflow do you want to learn? Pick one:',
+    diagramSuffix: 'Complete Workflow Diagram',
+    flowPages: 'Open pages in this flow:',
+    searchPlaceholder: 'Search page or task…',
+    searchAria: 'Search workflow guide',
+    allPages: 'ALL PAGES',
+    noResults: 'No matching page found.',
+    openPage: 'Open Page',
+    adminOnly: 'Admin only',
+    askAdmin: 'Ask admin for access',
+    viewOnlyNotice: 'You have View Only access to this page. Full access is required to add or edit entries.',
+    miniSuffix: 'Flow at a Glance',
+    whenTitle: 'When to open?',
+    readyTitle: 'Keep ready',
+    stepsTitle: 'Step-by-step Guide',
+    fieldsTitle: 'What to fill in the form',
+    insuranceLink: 'Open the full field-by-field Insurance form guide with examples',
+    exampleTitle: 'Quick Example',
+    resultTitle: 'What happens after Save / Submit?',
+    nextLabel: 'Next related page:',
+    empty: 'Try a different search or pick a workflow above.',
+    footer: 'Reading this guide does not save or modify any records. Perform actions on the actual page.',
+    claimStages: ['Claim of Accident', 'Process of Claim', 'Claim Settlement', 'Claim Amount Received'],
+  },
+};
 
 export default function WorkflowGuide() {
   const { currentUser, hasPageAccess, canEditPage } = useAuth();
+  const [lang, setLang] = useState(() => {
+    try { return localStorage.getItem('wg_lang') === 'en' ? 'en' : 'hi'; } catch { return 'hi'; }
+  });
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState('purchase_car');
   const [routeId, setRouteId] = useState('new-car');
-  const [activeTab, setActiveTab] = useState('overview');
-  const route = workflowRoutes.find(item => item.id === routeId);
+
+  const changeLang = (next) => {
+    setLang(next);
+    try { localStorage.setItem('wg_lang', next); } catch {}
+  };
+
+  const t = UI_TEXT[lang];
+  const activeRoutes = lang === 'en' ? workflowRoutesEn : workflowRoutes;
+  const activePages = lang === 'en' ? workflowPagesEn : workflowPages;
+
+  const route = activeRoutes.find(item => item.id === routeId) || activeRoutes[0];
   const normalizedQuery = query.trim().toLocaleLowerCase();
-  const filtered = workflowPages.filter(page =>
-    [page.title, page.group, page.when, page.ready, ...page.fields.flat(), ...page.steps.flat()]
+  const filtered = activePages.filter(page =>
+    [page.title, page.group, page.summary, page.when, page.ready, ...page.fields.flat(), ...page.steps.flat()]
       .join(' ').toLocaleLowerCase().includes(normalizedQuery)
   );
   const selected = filtered.find(page => page.id === selectedId) || filtered[0];
   const canOpen = selected && (selected.adminOnly ? currentUser?.role === 'admin' : hasPageAccess(selected.id));
   const viewOnly = canOpen && !selected.adminOnly && !canEditPage(selected.id);
 
-  const choosePage = id => { setQuery(''); setSelectedId(id); setActiveTab('overview'); };
+  const choosePage = (id) => {
+    setQuery('');
+    setSelectedId(id);
+  };
+
+  const chooseRoute = (item) => {
+    setRouteId(item.id);
+    if (item.pages?.length) setSelectedId(item.pages[0]);
+  };
 
   return (
-    <section className="workflow-guide" aria-labelledby="workflow-guide-title" lang="hi">
+    <section className="workflow-guide" aria-labelledby="workflow-guide-title" lang={lang}>
+      {/* Header */}
       <div className="wg-heading">
-        <div className="wg-heading-icon"><BookOpen size={24} /></div>
+        <div className="wg-heading-icon"><BookOpen size={22} /></div>
         <div>
           <h2 id="workflow-guide-title">Workflow & Training Guide</h2>
-          <p>हर page पर काम करने और form भरने के आसान हिंदी निर्देश।</p>
+          <p>{t.subtitle}</p>
         </div>
-        <span className="wg-count">{workflowPages.length} pages · हिंदी में</span>
+        <div className="wg-heading-right">
+          <div className="wg-lang-toggle" role="group" aria-label="Language / भाषा">
+            <button type="button" aria-pressed={lang === 'hi'} className={lang === 'hi' ? 'active' : ''} onClick={() => changeLang('hi')}>
+              हिंदी
+            </button>
+            <button type="button" aria-pressed={lang === 'en'} className={lang === 'en' ? 'active' : ''} onClick={() => changeLang('en')}>
+              English
+            </button>
+          </div>
+          <span className="wg-count">{t.badge(activePages.length)}</span>
+        </div>
       </div>
 
-      <details className="wg-starting-tips"><summary><Info size={15} /> पहली बार काम कर रहे हैं? <span>3 जरूरी बातें</span><ChevronDown size={14} /></summary><div className="wg-basics">
-        <div><b>1. सही car पहचानें</b><span>Vehicle ID / registration मिलाएँ। पुरानी entry हो तो उसी में update करें।</span></div>
-        <div><b>2. Document देखकर भरें</b><span>* वाले fields जरूरी हैं। Auto-filled तारीख और रकम भी जाँचें।</span></div>
-        <div><b>3. Save के बाद पुष्टि करें</b><span>Success message, list में entry और अगला pending stage जाँचें।</span></div>
-      </div></details>
+      {/* 3 Golden Rules */}
+      <div className="wg-basics-bar">
+        {t.rules.map(([title, desc], idx) => (
+          <div className="wg-basic-chip" key={title}>
+            <span>{idx + 1}</span>
+            <div><b>{title}</b><small>{desc}</small></div>
+          </div>
+        ))}
+      </div>
 
-      <div className="wg-journey">
-        <label className="wg-work-select">कार्य चुनें
-          <select value={routeId} onChange={event => {
-            const item = workflowRoutes.find(item => item.id === event.target.value);
-            setRouteId(item.id); choosePage(item.pages[0]);
-          }}>{workflowRoutes.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select>
-        </label>
-        <div className="wg-journey-path">
-        <div className="wg-flow" aria-label={`${route.title} के संबंधित pages`}>
-          {route.pages.map((id, index) => {
-            const page = workflowPages.find(item => item.id === id);
-            return <div className="wg-flow-item" key={id}>
-              {index > 0 && <ArrowRight size={13} aria-hidden="true" />}
-              <button type="button" onClick={() => choosePage(id)} aria-pressed={selected?.id === id}>
-                {page.title}
-                {route.id === 'new-car' && ['vehicle_emi', 'insurance', 'fastag'].includes(id) && <small>लागू हो तो</small>}
+      {/* Visual Workflow Picker */}
+      <div className="wg-routes-section">
+        <div className="wg-section-label">
+          <GitBranch size={14} /> <span>{t.pickFlow}</span>
+        </div>
+        <div className="wg-route-cards" role="tablist" aria-label="Workflow diagrams">
+          {activeRoutes.map(item => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={routeId === item.id}
+              className={`wg-route-card${routeId === item.id ? ' active' : ''}`}
+              onClick={() => chooseRoute(item)}
+            >
+              <span className="wg-route-emoji" aria-hidden="true">{item.emoji}</span>
+              <div>
+                <strong>{item.title}</strong>
+                <small>{item.short}</small>
+              </div>
+            </button>
+          ))}
+        </div>
+
+        {/* Full End-to-End Mermaid Flowchart */}
+        <MermaidDiagram
+          key={`${lang}-${route.id}`}
+          chart={route.mermaid}
+          title={`${route.emoji} ${route.title} — ${t.diagramSuffix}`}
+          caption={route.note}
+        />
+
+        {/* Quick clickable page chips */}
+        <div className="wg-route-chips">
+          <span>{t.flowPages}</span>
+          {route.pages.map((id, i) => {
+            const p = activePages.find(page => page.id === id);
+            if (!p) return null;
+            return (
+              <button
+                key={id}
+                type="button"
+                className={`wg-route-chip${selected?.id === id ? ' active' : ''}`}
+                onClick={() => choosePage(id)}
+              >
+                {i + 1}. {p.title}
               </button>
-            </div>;
+            );
           })}
         </div>
-        <p className="wg-route-note">{route.note}</p>
-        </div>
       </div>
 
+      {/* Page-by-Page Visual Guide */}
       <div className="wg-content">
-        <aside className="wg-pages" aria-label="सभी pages के निर्देश">
-          <label className="wg-search"><Search size={16} /><input value={query} onChange={event => setQuery(event.target.value)}
-            placeholder="Page या काम खोजें…" aria-label="Workflow guide में खोजें" /></label>
-          <p className="wg-list-label">सभी PAGES <span>{filtered.length}</span></p>
+        <aside className="wg-pages" aria-label={t.allPages}>
+          <label className="wg-search">
+            <Search size={15} />
+            <input
+              value={query}
+              onChange={event => setQuery(event.target.value)}
+              placeholder={t.searchPlaceholder}
+              aria-label={t.searchAria}
+            />
+          </label>
+          <p className="wg-list-label">{t.allPages} <span>{filtered.length}</span></p>
           <div className="wg-page-list">
-            {filtered.map(page => <button type="button" key={page.id} aria-pressed={selected?.id === page.id}
-              onClick={() => { setSelectedId(page.id); setActiveTab('overview'); }}><span className="wg-page-number">{String(workflowPages.indexOf(page) + 1).padStart(2, '0')}</span>
-              <span><b>{page.title}</b></span>{page.adminOnly ? <Lock size={12} aria-label="Admin only" /> : <ArrowRight size={13} aria-hidden="true" />}
-            </button>)}
-            {!filtered.length && <p className="wg-no-results">इस नाम से कोई निर्देश नहीं मिला। दूसरा page या काम खोजें।</p>}
+            {filtered.map(page => (
+              <button
+                type="button"
+                key={page.id}
+                aria-pressed={selected?.id === page.id}
+                onClick={() => setSelectedId(page.id)}
+              >
+                <span className="wg-page-number">{String(activePages.indexOf(page) + 1).padStart(2, '0')}</span>
+                <span><b>{page.title}</b></span>
+                {page.adminOnly ? <Lock size={12} aria-label={t.adminOnly} /> : <ArrowRight size={13} aria-hidden="true" />}
+              </button>
+            ))}
+            {!filtered.length && <p className="wg-no-results">{t.noResults}</p>}
           </div>
         </aside>
 
-        {selected ? <article className="wg-detail" aria-label={`${selected.title} के निर्देश`}>
-          <div className="wg-detail-heading"><div><span className="wg-eyebrow">{selected.group}</span><h3>{selected.title}</h3></div>
-            {canOpen ? <Link to={selected.path} className="btn btn-outline">Page खोलें <ArrowRight size={15} /></Link>
-              : <span className="wg-access"><Lock size={14} /> {selected.adminOnly ? 'Admin का काम' : 'Page access के लिए admin से कहें'}</span>}
+        {selected ? (
+          <article className="wg-detail" aria-label={selected.title}>
+            {/* Page Heading */}
+            <div className="wg-detail-heading">
+              <div>
+                <span className="wg-eyebrow">{selected.group}</span>
+                <h3>{selected.title}</h3>
+                <p className="wg-summary">{selected.summary}</p>
+              </div>
+              {canOpen ? (
+                <Link to={selected.path} className="btn btn-primary wg-open-btn">
+                  {t.openPage} <ArrowRight size={15} />
+                </Link>
+              ) : (
+                <span className="wg-access">
+                  <Lock size={14} /> {selected.adminOnly ? t.adminOnly : t.askAdmin}
+                </span>
+              )}
+            </div>
+
+            {viewOnly && <p className="wg-permission">{t.viewOnlyNotice}</p>}
+
+            {/* Mini Page Mermaid Diagram */}
+            {selected.diagram && (
+              <MermaidDiagram
+                key={`mini-${lang}-${selected.id}`}
+                chart={selected.diagram}
+                title={`${selected.title} — ${t.miniSuffix}`}
+                compact
+              />
+            )}
+
+            {/* When & What to keep ready */}
+            <div className="wg-purpose-cards">
+              <div className="wg-purpose-box">
+                <div className="wg-box-title"><Compass size={15} /> {t.whenTitle}</div>
+                <p>{selected.when}</p>
+              </div>
+              <div className="wg-purpose-box amber">
+                <div className="wg-box-title"><Info size={15} /> {t.readyTitle}</div>
+                <p>{selected.ready}</p>
+              </div>
+            </div>
+
+            {/* Steps */}
+            <div className="wg-block">
+              <h4><ListOrdered size={16} /> {t.stepsTitle}</h4>
+              <ol className="wg-steps">
+                {selected.steps.map(([title, description], index) => (
+                  <li key={title}>
+                    <span className="wg-step-num">{index + 1}</span>
+                    <div>
+                      <b>{title}</b>
+                      <p>{description}</p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+
+              {selected.id === 'accident_claims' && (
+                <div className="wg-claim-stages">
+                  {[
+                    [t.claimStages[0], '/accident-claims/claim-of-accident'],
+                    [t.claimStages[1], '/accident-claims/process-of-claim'],
+                    [t.claimStages[2], '/accident-claims/claim-settlement'],
+                    [t.claimStages[3], '/accident-claims/claim-amount-received'],
+                  ].map(([label, path], i) =>
+                    canOpen ? (
+                      <Link key={path} to={path}>{i + 1}. {label} <ArrowRight size={14} /></Link>
+                    ) : (
+                      <span key={path}>{i + 1}. {label}</span>
+                    )
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Fields checklist */}
+            <div className="wg-block">
+              <h4><FileText size={16} /> {t.fieldsTitle}</h4>
+              <div className="wg-field-grid">
+                {selected.fields.map(([label, description]) => (
+                  <div className="wg-field-item" key={label}>
+                    <b>{label}</b>
+                    <p>{description}</p>
+                  </div>
+                ))}
+              </div>
+              {selected.insuranceGuide && (
+                <a className="wg-insurance-link" href="/insurance-guide-demo.html" target="_blank" rel="noopener noreferrer">
+                  {t.insuranceLink} <ArrowRight size={15} />
+                </a>
+              )}
+            </div>
+
+            {/* Example + Result */}
+            <div className="wg-bottom-pair">
+              <div className="wg-example-box">
+                <div className="wg-box-title"><Sparkles size={15} /> {t.exampleTitle}</div>
+                <p>{selected.example}</p>
+              </div>
+              <div className="wg-result-box">
+                <div className="wg-box-title"><CheckCircle2 size={15} /> {t.resultTitle}</div>
+                <p>{selected.result}</p>
+              </div>
+            </div>
+
+            {/* Next related pages */}
+            {selected.next?.length > 0 && (
+              <div className="wg-next">
+                <b>{t.nextLabel}</b>
+                <div>
+                  {selected.next.map(id => {
+                    const nextPage = activePages.find(page => page.id === id);
+                    if (!nextPage) return null;
+                    return (
+                      <button type="button" key={id} onClick={() => choosePage(id)}>
+                        {nextPage.title} <ArrowRight size={13} />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </article>
+        ) : (
+          <div className="wg-empty">
+            <BookOpen size={30} />
+            <p>{t.empty}</p>
           </div>
-          {viewOnly && <p className="wg-permission">आपके पास इस page का View Only access है। Entry भरने / बदलने के लिए उचित access वाला व्यक्ति काम करेगा।</p>}
-          <div className="wg-detail-tabs" role="tablist" aria-label={`${selected.title} की guide sections`}>
-            {[
-              ['overview', 'जानकारी', Info], ['fields', 'क्या भरना है', FileText], ['steps', 'काम का क्रम', ListOrdered],
-            ].map(([id, label, Icon]) => <button type="button" key={id} role="tab" id={`wg-tab-${id}`}
-              aria-selected={activeTab === id} aria-controls={`wg-panel-${id}`} onClick={() => setActiveTab(id)}>
-              <Icon size={15} />{label}
-            </button>)}
-          </div>
-          <div className="wg-tab-content" role="tabpanel" id={`wg-panel-${activeTab}`} aria-labelledby={`wg-tab-${activeTab}`} key={`${selected.id}-${activeTab}`}>
-          {activeTab === 'overview' && <>
-          <div className="wg-purpose"><div><b>कब खोलें?</b><p>{selected.when}</p></div><div><b>क्या तैयार रखें?</b><p>{selected.ready}</p></div></div>
-          <div className="wg-example"><b>एक आसान उदाहरण</b><p>{selected.example}</p></div>
-          <div className="wg-overview-prompt"><span>Form भरने के निर्देश और काम का क्रम अलग tabs में देखें।</span><button type="button" onClick={() => setActiveTab('fields')}>क्या भरना है <ArrowRight size={14} /></button></div>
-          </>}
-          {activeTab === 'fields' && <>
-          <h4><FileText size={17} /> किस field में क्या भरना है?</h4>
-          <div className="wg-field-list">{selected.fields.map(([label, description]) => <div key={label}><b>{label}</b><p>{description}</p></div>)}</div>
-          {selected.insuranceGuide && <a className="wg-insurance-link" href="/insurance-guide-demo.html" target="_blank" rel="noopener noreferrer">Insurance की हर field और भरे हुए examples की पूरी guide खोलें <ArrowRight size={16} /></a>}
-          <div className="wg-overview-prompt"><span>जानकारी तैयार है? अब काम करने का क्रम देखें।</span><button type="button" onClick={() => setActiveTab('steps')}>काम का क्रम <ArrowRight size={14} /></button></div>
-          </>}
-          {activeTab === 'steps' && <>
-          <h4><BookOpen size={17} /> अब इस क्रम में काम करें</h4>
-          <ol className="wg-steps">{selected.steps.map(([title, description], index) => <li key={title}><span>{index + 1}</span><div><b>{title}</b><p>{description}</p></div></li>)}</ol>
-          {selected.id === 'accident_claims' && <div className="wg-claim-stages" aria-label="Claim के चार pages">{[
-            ['Claim of Accident', '/accident-claims/claim-of-accident'],
-            ['Process of Claim', '/accident-claims/process-of-claim'],
-            ['Claim Settlement', '/accident-claims/claim-settlement'],
-            ['Claim Amount Received', '/accident-claims/claim-amount-received'],
-          ].map(([label, path], i) => canOpen ? <Link key={path} to={path}>{i + 1}. {label} <ArrowRight size={14} /></Link> : <span key={path}>{i + 1}. {label}</span>)}</div>}
-          </>}
-          <div className="wg-result"><CheckCircle2 size={19} /><div><b>Save / submit के बाद क्या होगा?</b><p>{selected.result}</p></div></div>
-          <div className="wg-next"><b>इसके बाद, जरूरत के अनुसार:</b><div>{selected.next.map(id => <button type="button" key={id} onClick={() => choosePage(id)}>{workflowPages.find(page => page.id === id).title} <ArrowRight size={14} /></button>)}</div></div>
-          </div>
-        </article> : <div className="wg-empty"><BookOpen size={30} /><p>निर्देश देखने के लिए search बदलें या ऊपर कोई काम चुनें।</p></div>}
+        )}
       </div>
-      <p className="wg-footer">यह guide पढ़ने से कोई entry save या status change नहीं होता। काम संबंधित page पर करें। Access सीमित हो तो admin से सही permission लें।</p>
+
+      <p className="wg-footer">{t.footer}</p>
     </section>
   );
 }

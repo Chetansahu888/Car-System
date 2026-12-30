@@ -1,0 +1,512 @@
+{
+  "status": "passed",
+  "forms": [
+    {
+      "route": "purchase-car",
+      "action": "Add New Car",
+      "layouts": [
+        {
+          "width": 320,
+          "left": 12,
+          "right": 308,
+          "bottom": 832,
+          "bodyWidth": 288,
+          "bodyScroll": 288
+        },
+        {
+          "width": 390,
+          "left": 12,
+          "right": 378,
+          "bottom": 832,
+          "bodyWidth": 358,
+          "bodyScroll": 358
+        },
+        {
+          "width": 768,
+          "left": 12,
+          "right": 756,
+          "bottom": 832,
+          "bodyWidth": 736,
+          "bodyScroll": 736
+        },
+        {
+          "width": 1440,
+          "left": 220,
+          "right": 1220,
+          "bottom": 820,
+          "bodyWidth": 992,
+          "bodyScroll": 992
+        }
+      ],
+      "dropdownsChecked": 4
+    },
+    {
+      "route": "vehicle-emi",
+      "action": "@Edit EMI Details",
+      "layouts": [
+        {
+          "width": 320,
+          "left": 12,
+          "right": 308,
+          "bottom": 832,
+          "bodyWidth": 288,
+          "bodyScroll": 288
+        },
+        {
+          "width": 390,
+          "left": 12,
+          "right": 378,
+          "bottom": 832,
+          "bodyWidth": 358,
+          "bodyScroll": 358
+        },
+        {
+          "width": 768,
+          "left": 84,
+          "right": 684,
+          "bottom": 768.5,
+          "bodyWidth": 592,
+          "bodyScroll": 592
+        },
+        {
+          "width": 1440,
+          "left": 420,
+          "right": 1020,
+          "bottom": 770.5,
+          "bodyWidth": 592,
+          "bodyScroll": 592
+        }
+      ],
+      "dropdownsChecked": 0
+    },
+    {
+      "route": "insurance",
+      "action": "Add Insurance",
+      "layouts": [
+        {
+          "width": 320,
+          "left": 12,
+          "right": 308,
+          "bottom": 832,
+          "bodyWidth": 288,
+          "bodyScroll": 288
+        },
+        {
+          "width": 390,
+          "left": 12,
+          "right": 378,
+          "bottom": 832,
+          "bodyWidth": 358,
+          "bodyScroll": 358
+        },
+        {
+          "width": 768,
+          "left": 12,
+          "right": 756,
+          "bottom": 832,
+          "bodyWidth": 736,
+          "bodyScroll": 736
+        },
+        {
+          "width": 1440,
+          "left": 220,
+          "right": 1220,
+          "bottom": 820,
+          "bodyWidth": 992,
+          "bodyScroll": 992
+        }
+      ],
+      "dropdownsChecked": 10
+    },
+    {
+      "route": "insurance",
+      "action": "Renew Policy",
+      "layouts": [
+        {
+          "width": 320,
+          "left": 12,
+          "right": 308,
+          "bottom": 832,
+          "bodyWidth": 288,
+          "bodyScroll": 288
+        },
+        {
+          "width": 390,
+          "left": 12,
+          "right": 378,
+          "bottom": 832,
+          "bodyWidth": 358,
+          "bodyScroll": 358
+        },
+        {
+          "width": 768,
+          "left": 12,
+          "right": 756,
+          "bottom": 832,
+          "bodyWidth": 736,
+          "bodyScroll": 736
+        },
+        {
+          "width": 1440,
+          "left": 220,
+          "right": 1220,
+          "bottom": 820,
+          "bodyWidth": 992,
+          "bodyScroll": 992
+        }
+      ],
+      "dropdownsChecked": 6
+    },
+    {
+      "route": "car-repair",
+      "action": "New Repair",
+      "layouts": [
+        {
+          "width": 320,
+          "left": 12,
+          "right": 308,
+          "bottom": 832,
+          "bodyWidth": 288,
+          "bodyScroll": 288
+        },
+        {
+          "width": 390,
+          "left": 12,
+          "right": 378,
+          "bottom": 832,
+          "bodyWidth": 358,
+          "bodyScroll": 358
+        },
+        {
+          "width": 768,
+          "left": 12,
+          "right": 756,
+          "bottom": 750.5,
+          "bodyWidth": 736,
+          "bodyScroll": 736
+        },
+        {
+          "width": 1440,
+          "left": 320,
+          "right": 1120,
+          "bottom": 752.875,
+          "bodyWidth": 792,
+          "bodyScroll": 792
+        }
+      ],
+      "dropdownsChecked": 3
+    },
+    {
+      "route": "challans",
+      "action": "Issue Challan",
+      "layouts": [
+        {
+          "width": 320,
+          "left": 12,
+          "right": 308,
+          "bottom": 832,
+          "bodyWidth": 288,
+          "bodyScroll": 288
+        },
+        {
+          "width": 390,
+          "left": 12,
+          "right": 378,
+          "bottom": 832,
+          "bodyWidth": 358,
+          "bodyScroll": 358
+        },
+        {
+          "width": 768,
+          "left": 12,
+          "right": 756,
+          "bottom": 832,
+          "bodyWidth": 736,
+          "bodyScroll": 736
+        },
+        {
+          "width": 1440,
+          "left": 320,
+          "right": 1120,
+          "bottom": 820,
+          "bodyWidth": 792,
+          "bodyScroll": 792
+        }
+      ],
+      "dropdownsChecked": 1
+    },
+    {
+      "route": "fastags",
+      "action": "Add Fastag",
+      "layouts": [
+        {
+          "width": 320,
+          "left": 12,
+          "right": 308,
+          "bottom": 832,
+          "bodyWidth": 288,
+          "bodyScroll": 288
+        },
+        {
+          "width": 390,
+          "left": 12,
+          "right": 378,
+          "bottom": 832,
+          "bodyWidth": 358,
+          "bodyScroll": 358
+        },
+        {
+          "width": 768,
+          "left": 12,
+          "right": 756,
+          "bottom": 832,
+          "bodyWidth": 736,
+          "bodyScroll": 736
+        },
+        {
+          "width": 1440,
+          "left": 320,
+          "right": 1120,
+          "bottom": 820,
+          "bodyWidth": 792,
+          "bodyScroll": 792
+        }
+      ],
+      "dropdownsChecked": 3
+    },
+    {
+      "route": "vendor-offers",
+      "action": "Offer",
+      "layouts": [
+        {
+          "width": 320,
+          "left": 12,
+          "right": 308,
+          "bottom": 832,
+          "bodyWidth": 288,
+          "bodyScroll": 288
+        },
+        {
+          "width": 390,
+          "left": 12,
+          "right": 378,
+          "bottom": 832,
+          "bodyWidth": 358,
+          "bodyScroll": 358
+        },
+        {
+          "width": 768,
+          "left": 12,
+          "right": 756,
+          "bottom": 832,
+          "bodyWidth": 736,
+          "bodyScroll": 736
+        },
+        {
+          "width": 1440,
+          "left": 320,
+          "right": 1120,
+          "bottom": 820,
+          "bodyWidth": 792,
+          "bodyScroll": 792
+        }
+      ],
+      "dropdownsChecked": 1
+    },
+    {
+      "route": "approvals",
+      "action": "Approve",
+      "layouts": [
+        {
+          "width": 320,
+          "left": 12,
+          "right": 308,
+          "bottom": 768.921875,
+          "bodyWidth": 288,
+          "bodyScroll": 288
+        },
+        {
+          "width": 390,
+          "left": 12,
+          "right": 378,
+          "bottom": 733.296875,
+          "bodyWidth": 358,
+          "bodyScroll": 358
+        },
+        {
+          "width": 768,
+          "left": 84,
+          "right": 684,
+          "bottom": 656.875,
+          "bodyWidth": 592,
+          "bodyScroll": 592
+        },
+        {
+          "width": 1440,
+          "left": 420,
+          "right": 1020,
+          "bottom": 663,
+          "bodyWidth": 592,
+          "bodyScroll": 592
+        }
+      ],
+      "dropdownsChecked": 0
+    },
+    {
+      "route": "delivery",
+      "action": "Deliver Car",
+      "layouts": [
+        {
+          "width": 320,
+          "left": 12,
+          "right": 308,
+          "bottom": 832,
+          "bodyWidth": 288,
+          "bodyScroll": 288
+        },
+        {
+          "width": 390,
+          "left": 12,
+          "right": 378,
+          "bottom": 832,
+          "bodyWidth": 358,
+          "bodyScroll": 358
+        },
+        {
+          "width": 768,
+          "left": 12,
+          "right": 756,
+          "bottom": 832,
+          "bodyWidth": 736,
+          "bodyScroll": 736
+        },
+        {
+          "width": 1440,
+          "left": 320,
+          "right": 1120,
+          "bottom": 820,
+          "bodyWidth": 792,
+          "bodyScroll": 792
+        }
+      ],
+      "dropdownsChecked": 1
+    },
+    {
+      "route": "accident-claims/claim-of-accident",
+      "action": "Submit Claim",
+      "layouts": [
+        {
+          "width": 320,
+          "left": 12,
+          "right": 308,
+          "bottom": 832,
+          "bodyWidth": 288,
+          "bodyScroll": 288
+        },
+        {
+          "width": 390,
+          "left": 12,
+          "right": 378,
+          "bottom": 832,
+          "bodyWidth": 358,
+          "bodyScroll": 358
+        },
+        {
+          "width": 768,
+          "left": 12,
+          "right": 756,
+          "bottom": 832,
+          "bodyWidth": 736,
+          "bodyScroll": 736
+        },
+        {
+          "width": 1440,
+          "left": 320,
+          "right": 1120,
+          "bottom": 820,
+          "bodyWidth": 792,
+          "bodyScroll": 792
+        }
+      ],
+      "dropdownsChecked": 3
+    },
+    {
+      "route": "accident-claims/claim-of-accident",
+      "action": "@Edit Claim Details",
+      "layouts": [
+        {
+          "width": 320,
+          "left": 12,
+          "right": 308,
+          "bottom": 832,
+          "bodyWidth": 288,
+          "bodyScroll": 288
+        },
+        {
+          "width": 390,
+          "left": 12,
+          "right": 378,
+          "bottom": 832,
+          "bodyWidth": 358,
+          "bodyScroll": 358
+        },
+        {
+          "width": 768,
+          "left": 12,
+          "right": 756,
+          "bottom": 832,
+          "bodyWidth": 736,
+          "bodyScroll": 736
+        },
+        {
+          "width": 1440,
+          "left": 220,
+          "right": 1220,
+          "bottom": 820,
+          "bodyWidth": 992,
+          "bodyScroll": 992
+        }
+      ],
+      "dropdownsChecked": 3
+    },
+    {
+      "route": "users",
+      "action": "Add User",
+      "layouts": [
+        {
+          "width": 320,
+          "left": 12,
+          "right": 308,
+          "bottom": 832,
+          "bodyWidth": 288,
+          "bodyScroll": 288
+        },
+        {
+          "width": 390,
+          "left": 12,
+          "right": 378,
+          "bottom": 832,
+          "bodyWidth": 358,
+          "bodyScroll": 358
+        },
+        {
+          "width": 768,
+          "left": 12,
+          "right": 756,
+          "bottom": 832,
+          "bodyWidth": 736,
+          "bodyScroll": 736
+        },
+        {
+          "width": 1440,
+          "left": 320,
+          "right": 1120,
+          "bottom": 820,
+          "bodyWidth": 792,
+          "bodyScroll": 792
+        }
+      ],
+      "dropdownsChecked": 2
+    }
+  ]
+}

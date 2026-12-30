@@ -1,3 +1,4 @@
+import Select from '../components/ui/Select';
 // pages/PurchaseCar.jsx
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -207,7 +208,7 @@ const EmployeeCombobox = ({ value, employees = [], onChange, onEmployeeSelect })
   };
 
   return (
-    <div ref={containerRef} style={{ position: 'relative', width: '100%' }}>
+    <div className="employee-combobox" ref={containerRef} style={{ position: 'relative', width: '100%' }}>
       <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
         <input
           ref={inputRef}
@@ -265,7 +266,7 @@ const EmployeeCombobox = ({ value, employees = [], onChange, onEmployeeSelect })
       </div>
 
       {open && (
-        <div style={{
+        <div className="employee-options" style={{
           position: 'absolute',
           top: 'calc(100% + 4px)',
           left: 0,
@@ -730,7 +731,7 @@ const CarForm = ({ car, cars, onClose, onSaved }) => {
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 16, marginBottom: 28 }}>
         <FormField label="Firm Name" error={errors.firmName}>
-          <select
+          <Select
             className={`form-select ${errors.firmName ? 'error' : ''}`}
             value={form.firmName || ''}
             onChange={e => set('firmName', e.target.value)}
@@ -739,7 +740,7 @@ const CarForm = ({ car, cars, onClose, onSaved }) => {
             {firmNames.map(f => (
               <option key={f} value={f}>{f}</option>
             ))}
-          </select>
+          </Select>
         </FormField>
         <FormField label="Name of Car / Vehicle" required error={errors.carName}>
           <input className={`form-input ${errors.carName ? 'error' : ''}`} value={form.carName}
@@ -756,10 +757,10 @@ const CarForm = ({ car, cars, onClose, onSaved }) => {
           <input className="form-input" value={form.companyPurchasedFrom} onChange={e => set('companyPurchasedFrom', e.target.value)} placeholder="Showroom / Dealer name" />
         </FormField>
         <FormField label="Fuel Type" required error={errors.fuelType}>
-          <select className={`form-select ${errors.fuelType ? 'error' : ''}`} value={form.fuelType} onChange={e => set('fuelType', e.target.value)}>
+          <Select className={`form-select ${errors.fuelType ? 'error' : ''}`} value={form.fuelType} onChange={e => set('fuelType', e.target.value)}>
             <option value="">Select fuel type</option>
             {FUEL_TYPES.map(f => <option key={f} value={f}>{f}</option>)}
-          </select>
+          </Select>
         </FormField>
         <FormField label="Registration No." required error={errors.registrationNo}>
           <input className={`form-input ${errors.registrationNo ? 'error' : ''}`} value={form.registrationNo}
@@ -786,14 +787,14 @@ const CarForm = ({ car, cars, onClose, onSaved }) => {
           <input type="number" className="form-input" value={form.rtoAmount} onChange={e => set('rtoAmount', e.target.value)} placeholder="0" />
         </FormField>
         <FormField label="EMI on Vehicle">
-          <select
+          <Select
             className="form-select"
             value={hasEmi ? 'Yes' : 'No'}
             onChange={e => setHasEmi(e.target.value === 'Yes')}
           >
             <option value="No">No</option>
             <option value="Yes">Yes</option>
-          </select>
+          </Select>
         </FormField>
       </div>
 
@@ -1053,14 +1054,14 @@ const CarForm = ({ car, cars, onClose, onSaved }) => {
           <input type="date" className="form-input" value={form.pollutionDate} onChange={e => set('pollutionDate', e.target.value)} />
         </FormField>
         <FormField label="Insurance of Vehicle">
-          <select
+          <Select
             className="form-select"
             value={hasInsurance ? 'Yes' : 'No'}
             onChange={e => setHasInsurance(e.target.value === 'Yes')}
           >
             <option value="No">No</option>
             <option value="Yes">Yes</option>
-          </select>
+          </Select>
         </FormField>
       </div>
 
@@ -1158,36 +1159,36 @@ const CarForm = ({ car, cars, onClose, onSaved }) => {
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 16, marginBottom: 24 }}>
               <FormField label="Own Damage / Self Accident">
-                <select
+                <Select
                   className="form-select"
                   value={insForm.hasOwnDamage}
                   onChange={e => updateIns('hasOwnDamage', e.target.value)}
                 >
                   <option value="No">No</option>
                   <option value="Yes">Yes</option>
-                </select>
+                </Select>
               </FormField>
 
               <FormField label="Third Party (TP) Insurance">
-                <select
+                <Select
                   className="form-select"
                   value={insForm.hasThirdParty}
                   onChange={e => updateIns('hasThirdParty', e.target.value)}
                 >
                   <option value="No">No</option>
                   <option value="Yes">Yes</option>
-                </select>
+                </Select>
               </FormField>
 
               <FormField label="Personal Accident (PA Cover)">
-                <select
+                <Select
                   className="form-select"
                   value={insForm.hasPaCover}
                   onChange={e => updateIns('hasPaCover', e.target.value)}
                 >
                   <option value="No">No</option>
                   <option value="Yes">Yes</option>
-                </select>
+                </Select>
               </FormField>
             </div>
 
@@ -1239,24 +1240,24 @@ const CarForm = ({ car, cars, onClose, onSaved }) => {
                     />
                   </FormField>
                   <FormField label="Claimed Insurance Last Year?">
-                    <select
+                    <Select
                       className="form-select"
                       value={insForm.claimedLastYear}
                       onChange={e => updateIns('claimedLastYear', e.target.value)}
                     >
                       <option value="No">No</option>
                       <option value="Yes">Yes</option>
-                    </select>
+                    </Select>
                   </FormField>
                   <FormField label="Policy Inclusive of NCB?">
-                    <select
+                    <Select
                       className="form-select"
                       value={insForm.policyInclusiveOfNcb}
                       onChange={e => updateIns('policyInclusiveOfNcb', e.target.value)}
                     >
                       <option value="No">No</option>
                       <option value="Yes">Yes</option>
-                    </select>
+                    </Select>
                   </FormField>
                   <FormField label="NCB Discount Amount (₹)">
                     <input
@@ -1268,14 +1269,14 @@ const CarForm = ({ car, cars, onClose, onSaved }) => {
                     />
                   </FormField>
                   <FormField label="Cashless Facility Available?">
-                    <select
+                    <Select
                       className="form-select"
                       value={insForm.cashlessPolicy}
                       onChange={e => updateIns('cashlessPolicy', e.target.value)}
                     >
                       <option value="Yes">Yes</option>
                       <option value="No">No</option>
-                    </select>
+                    </Select>
                   </FormField>
                   <FormField label="Add-On Premium (₹)">
                     <input
@@ -1334,7 +1335,7 @@ const CarForm = ({ car, cars, onClose, onSaved }) => {
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 16, marginBottom: 24 }}>
                   <FormField label="TP Policy Tenure" required>
-                    <select
+                    <Select
                       className="form-select"
                       value={insForm.tpTenure || '3'}
                       onChange={e => {
@@ -1351,7 +1352,7 @@ const CarForm = ({ car, cars, onClose, onSaved }) => {
                       <option value="5">5 Years</option>
                       <option value="3">3 Years</option>
                       <option value="1">1 Year</option>
-                    </select>
+                    </Select>
                   </FormField>
 
                   <FormField label="TP Policy Start Date">
@@ -1414,7 +1415,7 @@ const CarForm = ({ car, cars, onClose, onSaved }) => {
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 16, marginBottom: 24 }}>
                   <FormField label="PA Cover Type">
-                    <select
+                    <Select
                       className="form-select"
                       value={insForm.paCoverType}
                       onChange={e => updateIns('paCoverType', e.target.value)}
@@ -1422,10 +1423,10 @@ const CarForm = ({ car, cars, onClose, onSaved }) => {
                       <option value="Owner-Driver CPA (₹15 Lakhs)">Owner-Driver CPA (₹15 Lakhs)</option>
                       <option value="Paid Driver Cover">Paid Driver Cover</option>
                       <option value="Unnamed Passenger Cover">Unnamed Passenger Cover</option>
-                    </select>
+                    </Select>
                   </FormField>
                   <FormField label="PA Cover Tenure">
-                    <select
+                    <Select
                       className="form-select"
                       value={insForm.paTenure || '1'}
                       onChange={e => {
@@ -1442,7 +1443,7 @@ const CarForm = ({ car, cars, onClose, onSaved }) => {
                       <option value="1">1 Year</option>
                       <option value="3">3 Years</option>
                       <option value="5">5 Years</option>
-                    </select>
+                    </Select>
                   </FormField>
                   <FormField label="PA Sum Insured (₹)">
                     <input
@@ -2028,11 +2029,11 @@ const PurchaseCar = () => {
             <input className="search-input" placeholder="Search vehicles by name, ID, reg no..." value={search}
               onChange={e => { setSearch(e.target.value); setPage(1); }} />
           </div>
-          <select className="form-select" style={{ width: 150 }} value={fuelFilter}
+          <Select className="form-select" style={{ width: 150 }} value={fuelFilter}
             onChange={e => { setFuelFilter(e.target.value); setPage(1); }}>
             <option value="">All Fuel Types</option>
             {FUEL_TYPES.map(f => <option key={f} value={f}>{f}</option>)}
-          </select>
+          </Select>
           {(search || fuelFilter) && (
             <button className="btn btn-ghost btn-sm" onClick={() => { setSearch(''); setFuelFilter(''); }}>
               <X size={14} /> Clear

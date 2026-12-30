@@ -90,6 +90,22 @@ export const fetchFromSheet = async (action = 'getAll', sheetName = null) => {
   }
 };
 
+export const postJsonToSheet = async (payload) => {
+  const url = getScriptUrl();
+  if (!url) return { status: 'error', message: 'Google Apps Script URL is not configured.' };
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      redirect: 'follow',
+      body: JSON.stringify(payload),
+    });
+    const text = await res.text();
+    return JSON.parse(text);
+  } catch (err) {
+    return { status: 'error', message: err.message || 'Network error while contacting authentication server.' };
+  }
+};
+
 export const sendToSheet = async (payload) => {
   const url = getScriptUrl();
   if (!url) return null;

@@ -1,3 +1,4 @@
+import Select from '../components/ui/Select';
 // pages/Insurance.jsx
 import { useState, useEffect, useCallback } from 'react';
 import { Shield, Plus, Search, Eye, X, AlertTriangle, CheckCircle, Clock, Car, CreditCard, ShieldCheck, RefreshCw, Calendar, Sparkles, Lock, FileText, Upload, Edit2 } from 'lucide-react';
@@ -234,11 +235,11 @@ const InsuranceForm = ({ cars, existingInsurance, editPolicy = null, initialCar 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 20 }}>
         <div className="form-group">
           <label className="form-label">Vehicle <span className="required">*</span></label>
-          <select className={`form-select ${errors.vehicleId ? 'error' : ''}`} value={form.vehicleId}
+          <Select className={`form-select ${errors.vehicleId ? 'error' : ''}`} value={form.vehicleId}
             onChange={e => handleCarSelect(e.target.value)}>
             <option value="">Select vehicle</option>
             {cars.map(c => <option key={c.vehicleId} value={c.vehicleId}>{c.vehicleId} — {c.carName}</option>)}
-          </select>
+          </Select>
           {errors.vehicleId && <span className="form-error">{errors.vehicleId}</span>}
         </div>
         {selectedCar && (
@@ -273,38 +274,38 @@ const InsuranceForm = ({ cars, existingInsurance, editPolicy = null, initialCar 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 16, marginBottom: 24 }}>
         <div className="form-group">
           <label className="form-label">Own Damage / Self Accident</label>
-          <select
+          <Select
             className="form-select"
             value={form.hasOwnDamage}
             onChange={e => set('hasOwnDamage', e.target.value)}
           >
             <option value="No">No</option>
             <option value="Yes">Yes</option>
-          </select>
+          </Select>
         </div>
 
         <div className="form-group">
           <label className="form-label">Third Party (TP) Insurance</label>
-          <select
+          <Select
             className="form-select"
             value={form.hasThirdParty}
             onChange={e => set('hasThirdParty', e.target.value)}
           >
             <option value="No">No</option>
             <option value="Yes">Yes</option>
-          </select>
+          </Select>
         </div>
 
         <div className="form-group">
           <label className="form-label">Personal Accident (PA Cover)</label>
-          <select
+          <Select
             className="form-select"
             value={form.hasPaCover}
             onChange={e => set('hasPaCover', e.target.value)}
           >
             <option value="No">No</option>
             <option value="Yes">Yes</option>
-          </select>
+          </Select>
         </div>
       </div>
 
@@ -364,17 +365,17 @@ const InsuranceForm = ({ cars, existingInsurance, editPolicy = null, initialCar 
             </div>
             <div className="form-group">
               <label className="form-label">Claimed Insurance Last Year?</label>
-              <select className="form-select" value={form.claimedLastYear} onChange={e => set('claimedLastYear', e.target.value)}>
+              <Select className="form-select" value={form.claimedLastYear} onChange={e => set('claimedLastYear', e.target.value)}>
                 <option value="No">No</option>
                 <option value="Yes">Yes</option>
-              </select>
+              </Select>
             </div>
             <div className="form-group">
               <label className="form-label">Policy Inclusive of NCB?</label>
-              <select className="form-select" value={form.policyInclusiveOfNcb} onChange={e => set('policyInclusiveOfNcb', e.target.value)}>
+              <Select className="form-select" value={form.policyInclusiveOfNcb} onChange={e => set('policyInclusiveOfNcb', e.target.value)}>
                 <option value="No">No</option>
                 <option value="Yes">Yes</option>
-              </select>
+              </Select>
             </div>
             <div className="form-group">
               <label className="form-label">NCB Discount Amount (₹)</label>
@@ -388,10 +389,10 @@ const InsuranceForm = ({ cars, existingInsurance, editPolicy = null, initialCar 
             </div>
             <div className="form-group">
               <label className="form-label">Cashless Facility Available?</label>
-              <select className="form-select" value={form.cashlessPolicy} onChange={e => set('cashlessPolicy', e.target.value)}>
+              <Select className="form-select" value={form.cashlessPolicy} onChange={e => set('cashlessPolicy', e.target.value)}>
                 <option value="Yes">Yes</option>
                 <option value="No">No</option>
-              </select>
+              </Select>
             </div>
             <div className="form-group">
               <label className="form-label">Add-On Premium (₹)</label>
@@ -452,7 +453,7 @@ const InsuranceForm = ({ cars, existingInsurance, editPolicy = null, initialCar 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 16, marginBottom: 24 }}>
             <div className="form-group">
               <label className="form-label">TP Policy Tenure <span className="required">*</span></label>
-              <select
+              <Select
                 className="form-select"
                 value={form.tpTenure || '3'}
                 onChange={e => {
@@ -469,7 +470,7 @@ const InsuranceForm = ({ cars, existingInsurance, editPolicy = null, initialCar 
                 <option value="5">5 Years</option>
                 <option value="3">3 Years</option>
                 <option value="1">1 Year</option>
-              </select>
+              </Select>
             </div>
             <div className="form-group">
               <label className="form-label">TP Policy Start Date</label>
@@ -540,15 +541,15 @@ const InsuranceForm = ({ cars, existingInsurance, editPolicy = null, initialCar 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 16, marginBottom: 24 }}>
             <div className="form-group">
               <label className="form-label">PA Cover Type</label>
-              <select className="form-select" value={form.paCoverType} onChange={e => set('paCoverType', e.target.value)}>
+              <Select className="form-select" value={form.paCoverType} onChange={e => set('paCoverType', e.target.value)}>
                 <option value="Owner-Driver CPA (₹15 Lakhs)">Owner-Driver CPA (₹15 Lakhs)</option>
                 <option value="Paid Driver Cover">Paid Driver Cover</option>
                 <option value="Unnamed Passenger Cover">Unnamed Passenger Cover</option>
-              </select>
+              </Select>
             </div>
             <div className="form-group">
               <label className="form-label">PA Cover Tenure</label>
-              <select
+              <Select
                 className="form-select"
                 value={form.paTenure || '1'}
                 onChange={e => {
@@ -565,7 +566,7 @@ const InsuranceForm = ({ cars, existingInsurance, editPolicy = null, initialCar 
                 <option value="1">1 Year</option>
                 <option value="3">3 Years</option>
                 <option value="5">5 Years</option>
-              </select>
+              </Select>
             </div>
             <div className="form-group">
               <label className="form-label">PA Sum Insured (₹)</label>
@@ -1181,17 +1182,17 @@ const RenewalUpdateModal = ({ car, existingIns, allInsurance = [], onClose, onSa
             </div>
             <div className="form-group">
               <label className="form-label">Claimed Insurance Last Year?</label>
-              <select className="form-select" value={form.claimedLastYear} onChange={e => set('claimedLastYear', e.target.value)}>
+              <Select className="form-select" value={form.claimedLastYear} onChange={e => set('claimedLastYear', e.target.value)}>
                 <option value="No">No</option>
                 <option value="Yes">Yes</option>
-              </select>
+              </Select>
             </div>
             <div className="form-group">
               <label className="form-label">Policy Inclusive of NCB?</label>
-              <select className="form-select" value={form.policyInclusiveOfNcb} onChange={e => set('policyInclusiveOfNcb', e.target.value)}>
+              <Select className="form-select" value={form.policyInclusiveOfNcb} onChange={e => set('policyInclusiveOfNcb', e.target.value)}>
                 <option value="Yes">Yes</option>
                 <option value="No">No</option>
-              </select>
+              </Select>
             </div>
             <div className="form-group">
               <label className="form-label">NCB Discount Amount (₹)</label>
@@ -1199,10 +1200,10 @@ const RenewalUpdateModal = ({ car, existingIns, allInsurance = [], onClose, onSa
             </div>
             <div className="form-group">
               <label className="form-label">Cashless Facility Available?</label>
-              <select className="form-select" value={form.cashlessPolicy} onChange={e => set('cashlessPolicy', e.target.value)}>
+              <Select className="form-select" value={form.cashlessPolicy} onChange={e => set('cashlessPolicy', e.target.value)}>
                 <option value="Yes">Yes</option>
                 <option value="No">No</option>
-              </select>
+              </Select>
             </div>
             <div className="form-group">
               <label className="form-label">Add-On Premium (₹)</label>
@@ -1278,7 +1279,7 @@ const RenewalUpdateModal = ({ car, existingIns, allInsurance = [], onClose, onSa
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
             <div className="form-group">
               <label className="form-label">TP Renewal Tenure</label>
-              <select
+              <Select
                 className="form-select"
                 value={renewTpTenure}
                 onChange={e => {
@@ -1292,7 +1293,7 @@ const RenewalUpdateModal = ({ car, existingIns, allInsurance = [], onClose, onSa
                 <option value="1">1 Year</option>
                 <option value="3">3 Years</option>
                 <option value="5">5 Years</option>
-              </select>
+              </Select>
             </div>
             <div className="form-group">
               <label className="form-label">TP Policy Start Date</label>
@@ -1368,16 +1369,16 @@ const RenewalUpdateModal = ({ car, existingIns, allInsurance = [], onClose, onSa
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
             <div className="form-group">
               <label className="form-label">PA Cover Type</label>
-              <select className="form-select" value={form.paCoverType} onChange={e => set('paCoverType', e.target.value)}>
+              <Select className="form-select" value={form.paCoverType} onChange={e => set('paCoverType', e.target.value)}>
                 <option value="Owner-Driver CPA (₹15 Lakhs)">Owner-Driver CPA (₹15 Lakhs)</option>
                 <option value="Named Passenger Cover">Named Passenger Cover</option>
                 <option value="Paid Driver Cover">Paid Driver Cover</option>
                 <option value="None / Separate Policy">None / Separate Policy</option>
-              </select>
+              </Select>
             </div>
             <div className="form-group">
               <label className="form-label">PA Renewal Tenure</label>
-              <select
+              <Select
                 className="form-select"
                 value={renewPaTenure}
                 onChange={e => {
@@ -1391,7 +1392,7 @@ const RenewalUpdateModal = ({ car, existingIns, allInsurance = [], onClose, onSa
                 <option value="1">1 Year</option>
                 <option value="3">3 Years</option>
                 <option value="5">5 Years</option>
-              </select>
+              </Select>
             </div>
             <div className="form-group">
               <label className="form-label">PA Sum Insured (₹)</label>
@@ -1962,8 +1963,25 @@ const Insurance = () => {
           <p className="page-subtitle">{cars.length} fleet vehicles · 7-day renewal reminder tracking enabled</p>
         </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          <a className="btn btn-secondary" href="/insurance-guide-demo.html" target="_blank" rel="noopener noreferrer">
-            <FileText size={15} /> Instructions: How to Fill the Insurance Form
+          <a
+            className="btn btn-outline"
+            href="/insurance-guide-demo.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 7,
+              background: '#f2f8eb',
+              border: '1px solid #b9d4a5',
+              color: '#1e5328',
+              fontWeight: 700,
+              padding: '8px 15px',
+              borderRadius: 999,
+              textDecoration: 'none',
+            }}
+          >
+            <FileText size={15} /> How to Fill (हिंदी / English)
           </a>
           <button
             className="btn btn-secondary"
@@ -2014,7 +2032,7 @@ const Insurance = () => {
             <input className="search-input" placeholder="Search vehicles by name, ID, reg no..." value={search}
               onChange={e => { setSearch(e.target.value); setPage(1); }} />
           </div>
-          <select className="form-select" style={{ width: 210 }} value={statusFilter}
+          <Select className="form-select" style={{ width: 210 }} value={statusFilter}
             onChange={e => { setStatusFilter(e.target.value); setPage(1); }}>
             <option value="">All Statuses</option>
             <option value="Renewal Due">⚠️ Renewal Due (≤7 Days / Expired)</option>
@@ -2022,7 +2040,7 @@ const Insurance = () => {
             <option value="Expiring Soon">Expiring Soon (≤30 Days)</option>
             <option value="Not Available">Not Available</option>
             <option value="Expired">Expired</option>
-          </select>
+          </Select>
           {(search || statusFilter) && (
             <button className="btn btn-ghost btn-sm" onClick={() => { setSearch(''); setStatusFilter(''); }}>
               <X size={14} /> Clear

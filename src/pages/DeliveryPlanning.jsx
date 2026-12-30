@@ -1,3 +1,4 @@
+import Select from '../components/ui/Select';
 // pages/DeliveryPlanning.jsx
 import { useState, useEffect, useCallback } from 'react';
 import { useFirmName } from '../hooks/useFirmName';
@@ -90,10 +91,10 @@ const DeliveryPlanningForm = ({ repair, onClose, onSaved }) => {
         </div>
         <div className="form-group">
           <label className="form-label">Insurance Claimed?</label>
-          <select className="form-select" value={form.insuranceClaimed} onChange={e => set('insuranceClaimed', e.target.value)}>
+          <Select className="form-select" value={form.insuranceClaimed} onChange={e => set('insuranceClaimed', e.target.value)}>
             <option value="No">No</option>
             <option value="Yes">Yes</option>
-          </select>
+          </Select>
         </div>
         {form.insuranceClaimed === 'Yes' && (
           <div className="form-group">

@@ -1,3 +1,4 @@
+import Select from '../components/ui/Select';
 // pages/Approvals.jsx
 import { useState, useEffect, useCallback } from 'react';
 import { useFirmName } from '../hooks/useFirmName';
@@ -282,11 +283,11 @@ const EditApprovalModal = ({ offer, onClose, onSaved }) => {
       </div>
       <div className="form-group" style={{ marginBottom: 14 }}>
         <label className="form-label">Approval Status <span className="required">*</span></label>
-        <select className="form-select" value={status} onChange={e => setStatus(e.target.value)}>
+        <Select className="form-select" value={status} onChange={e => setStatus(e.target.value)}>
           <option value="Approved">Approved</option>
           <option value="Rejected">Rejected</option>
           <option value="Pending">Pending</option>
-        </select>
+        </Select>
       </div>
       <div className="form-group" style={{ marginBottom: 14 }}>
         <label className="form-label">Expected Completion Date</label>
@@ -455,7 +456,7 @@ const Approvals = () => {
           </div>
 
           {activeTab === 'history' && (
-            <select
+            <Select
               className="form-select"
               style={{ width: 160 }}
               value={statusFilter}
@@ -464,7 +465,7 @@ const Approvals = () => {
               <option value="">All Statuses</option>
               <option value="Approved">Approved</option>
               <option value="Rejected">Rejected</option>
-            </select>
+            </Select>
           )}
 
           {(search || statusFilter) && (

@@ -1,3 +1,4 @@
+import Select from '../components/ui/Select';
 // pages/AccidentClaims.jsx
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useFirmName } from '../hooks/useFirmName';
@@ -160,13 +161,13 @@ const ClaimForm = ({ claim, claims, repairs, onClose, onSaved, preselectedRepair
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 20 }}>
         <div className="form-group">
           <label className="form-label">Repair No. <span className="required">*</span></label>
-          <select className={`form-select ${errors.repairNo ? 'error' : ''}`} value={form.repairNo}
+          <Select className={`form-select ${errors.repairNo ? 'error' : ''}`} value={form.repairNo}
             onChange={e => handleRepairSelect(e.target.value)} disabled={isEdit}>
             <option value="">Select repair</option>
             {repairs.filter(r => r.insuranceToBeClaimed === 'Yes').map(r => (
               <option key={r.repairNo} value={r.repairNo}>{r.repairNo} — {r.carName} {r.vehicleId ? `(${r.vehicleId})` : ''}</option>
             ))}
-          </select>
+          </Select>
           {errors.repairNo && <span className="form-error">{errors.repairNo}</span>}
         </div>
         <div className="form-group">
@@ -238,17 +239,17 @@ const ClaimForm = ({ claim, claims, repairs, onClose, onSaved, preselectedRepair
         </div>
         <div className="form-group">
           <label className="form-label">Type Of Claim</label>
-          <select
+          <Select
             className="form-select"
             value={form.typeOfClaim || 'Own Damage'}
             onChange={e => set('typeOfClaim', e.target.value)}
           >
             {CLAIM_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-          </select>
+          </Select>
         </div>
         <div className="form-group">
           <label className="form-label">Claim Settlement Mode</label>
-          <select
+          <Select
             className="form-select"
             value={form.claimMode || 'Cashless Claim (Network Garage)'}
             onChange={e => {
@@ -259,7 +260,7 @@ const ClaimForm = ({ claim, claims, repairs, onClose, onSaved, preselectedRepair
             }}
           >
             {CLAIM_MODES.map(m => <option key={m} value={m}>{m}</option>)}
-          </select>
+          </Select>
           {form.claimMode?.includes('Cashless') && (
             <div style={{ marginTop: 6, fontSize: 11.5, color: '#0284c7', background: '#f0f9ff', padding: '6px 10px', borderRadius: 6, border: '1px solid #bae6fd', display: 'flex', alignItems: 'center', gap: 6 }}>
               <span>⚡ <strong>TAT: 24–48 Ghante (2 Din)</strong> {form.expectedSettlementDate ? `— Expected: ${formatDate(form.expectedSettlementDate)}` : ''}</span>
@@ -273,10 +274,10 @@ const ClaimForm = ({ claim, claims, repairs, onClose, onSaved, preselectedRepair
         </div>
         <div className="form-group">
           <label className="form-label">FIR Required?</label>
-          <select className="form-select" value={form.firRequired} onChange={e => set('firRequired', e.target.value)}>
+          <Select className="form-select" value={form.firRequired} onChange={e => set('firRequired', e.target.value)}>
             <option value="No">No</option>
             <option value="Yes">Yes</option>
-          </select>
+          </Select>
         </div>
       </div>
 
@@ -582,7 +583,7 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], deliver
       <LoadingOverlay isVisible={saving} />
 
       {/* Workflow Stepper in Modal */}
-      <div style={{
+      <div className="claim-form-stepper" style={{
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
         padding: '10px 16px', background: '#f8fafc', borderRadius: 12,
         border: '1px solid #e2e8f0', marginBottom: 18
@@ -772,18 +773,18 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], deliver
 
               <div className="form-group" style={{ marginBottom: 0 }}>
                 <label className="form-label">Type Of Claim</label>
-                <select
+                <Select
                   className="form-select"
                   value={form.typeOfClaim || 'Own Damage'}
                   onChange={e => set('typeOfClaim', e.target.value)}
                 >
                   {CLAIM_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-                </select>
+                </Select>
               </div>
 
               <div className="form-group" style={{ marginBottom: 0 }}>
                 <label className="form-label">Claim Settlement Mode</label>
-                <select
+                <Select
                   className="form-select"
                   value={form.claimMode || 'Cashless Claim (Network Garage)'}
                   onChange={e => {
@@ -798,7 +799,7 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], deliver
                   }}
                 >
                   {CLAIM_MODES.map(m => <option key={m} value={m}>{m}</option>)}
-                </select>
+                </Select>
                 {form.claimMode?.includes('Cashless') && (
                   <div style={{ marginTop: 5, fontSize: 11.5, color: '#0284c7', background: '#f0f9ff', padding: '4px 8px', borderRadius: 6, border: '1px solid #bae6fd', display: 'flex', alignItems: 'center', gap: 6 }}>
                     <span>⚡ <strong>TAT: 24–48 Ghante (2 Din)</strong></span>
@@ -848,14 +849,14 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], deliver
 
               <div className="form-group" style={{ marginBottom: 0 }}>
                 <label className="form-label">FIR Required?</label>
-                <select
+                <Select
                   className="form-select"
                   value={form.firRequired || 'No'}
                   onChange={e => set('firRequired', e.target.value)}
                 >
                   <option value="No">No</option>
                   <option value="Yes">Yes</option>
-                </select>
+                </Select>
               </div>
             </div>
           </div>
@@ -917,9 +918,9 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], deliver
             </div>
             <div className="form-group">
               <label className="form-label">Survey Status <span className="required">*</span></label>
-              <select className="form-select" value={form.surveyStatus} onChange={e => set('surveyStatus', e.target.value)} style={{ fontWeight: 700 }}>
+              <Select className="form-select" value={form.surveyStatus} onChange={e => set('surveyStatus', e.target.value)} style={{ fontWeight: 700 }}>
                 {SURVEY_STATUS.map(s => <option key={s} value={s}>{s}</option>)}
-              </select>
+              </Select>
             </div>
             <div className="form-group">
               <label className="form-label">
@@ -931,10 +932,10 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], deliver
             </div>
             <div className="form-group">
               <label className="form-label">Claim Current Status</label>
-              <select className="form-select" value={form.claimStatus} onChange={e => set('claimStatus', e.target.value)}>
+              <Select className="form-select" value={form.claimStatus} onChange={e => set('claimStatus', e.target.value)}>
                 {CLAIM_STATUS_STEPS.map(s => <option key={s} value={s}>{s}</option>)}
                 <option value="Rejected">Rejected</option>
-              </select>
+              </Select>
             </div>
             <div className="form-group" style={{ gridColumn: '1/-1' }}>
               <label className="form-label">Survey Assessment & Inspection Remarks</label>
@@ -997,10 +998,10 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], deliver
             </div>
             <div className="form-group">
               <label className="form-label">Claim Final Status <span className="required">*</span></label>
-              <select className="form-select" value={form.claimStatus} onChange={e => set('claimStatus', e.target.value)} style={{ fontWeight: 800 }}>
+              <Select className="form-select" value={form.claimStatus} onChange={e => set('claimStatus', e.target.value)} style={{ fontWeight: 800 }}>
                 <option value="Settled">Settled (Approved)</option>
                 <option value="Rejected">Rejected</option>
-              </select>
+              </Select>
             </div>
             {form.claimStatus === 'Rejected' && (
               <div className="form-group" style={{ gridColumn: '1/-1' }}>
@@ -1086,11 +1087,11 @@ const ClaimProcessForm = ({ claim, targetStage, repairs = [], cars = [], deliver
             )}
             <div className="form-group">
               <label className="form-label">Settlement / Payout Mode</label>
-              <select className="form-select" value={form.settlementPaymentMode} onChange={e => set('settlementPaymentMode', e.target.value)}>
+              <Select className="form-select" value={form.settlementPaymentMode} onChange={e => set('settlementPaymentMode', e.target.value)}>
                 <option value="Direct to Network Garage (Cashless)">Direct to Network Garage (Cashless)</option>
                 <option value="Bank Transfer (NEFT/RTGS)">Bank Transfer (NEFT/RTGS)</option>
                 <option value="Cheque / Draft">Cheque / Draft</option>
-              </select>
+              </Select>
             </div>
             <div className="form-group">
               <label className="form-label">Payment Ref. / UTR / Cheque No.</label>
@@ -1960,17 +1961,17 @@ const AccidentClaims = ({ defaultStage }) => {
           </div>
 
           {statusTab === 'completed' ? (
-            <select className="form-select" style={{ width: 180 }} value={statusFilter}
+            <Select className="form-select" style={{ width: 180 }} value={statusFilter}
               onChange={e => { setStatusFilter(e.target.value); setPage(1); }}>
               <option value="">All Statuses</option>
               {settlementStatuses.map(s => <option key={s} value={s}>{s}</option>)}
-            </select>
+            </Select>
           ) : (
-            <select className="form-select" style={{ width: 210 }} value={statusFilter}
+            <Select className="form-select" style={{ width: 210 }} value={statusFilter}
               onChange={e => { setStatusFilter(e.target.value); setPage(1); }}>
               <option value="">All Process Statuses</option>
               {processStatuses.map(s => <option key={s} value={s}>{s}</option>)}
-            </select>
+            </Select>
           )}
 
           {(search || statusFilter) && (

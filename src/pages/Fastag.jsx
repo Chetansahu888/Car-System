@@ -1,3 +1,4 @@
+import Select from '../components/ui/Select';
 // pages/Fastag.jsx
 import { useState, useEffect, useCallback } from 'react';
 import {
@@ -758,7 +759,7 @@ const Fastag = () => {
               {/* Issuing Bank */}
               <div className="form-group">
                 <label className="form-label">Issuing Bank / Provider <span className="required">*</span></label>
-                <select
+                <Select
                   className="form-select"
                   value={formData.bankName}
                   onChange={e => setFormData({ ...formData, bankName: e.target.value })}
@@ -766,7 +767,7 @@ const Fastag = () => {
                   {POPULAR_BANKS.map(b => (
                     <option key={b} value={b}>{b}</option>
                   ))}
-                </select>
+                </Select>
               </div>
             </div>
 
@@ -793,7 +794,7 @@ const Fastag = () => {
               {/* Vehicle Class */}
               <div className="form-group">
                 <label className="form-label">Vehicle Class</label>
-                <select
+                <Select
                   className="form-select"
                   value={formData.vehicleClass}
                   onChange={e => setFormData({ ...formData, vehicleClass: e.target.value })}
@@ -801,7 +802,7 @@ const Fastag = () => {
                   {VEHICLE_CLASSES.map(vc => (
                     <option key={vc} value={vc}>{vc}</option>
                   ))}
-                </select>
+                </Select>
               </div>
             </div>
 
@@ -850,7 +851,7 @@ const Fastag = () => {
               {/* Status */}
               <div className="form-group">
                 <label className="form-label">Fastag Status</label>
-                <select
+                <Select
                   className="form-select"
                   value={formData.fastagStatus}
                   onChange={e => setFormData({ ...formData, fastagStatus: e.target.value })}
@@ -859,7 +860,7 @@ const Fastag = () => {
                   <option value="Low Balance">Low Balance</option>
                   <option value="Suspended">Suspended / Blacklisted</option>
                   <option value="Deactivated">Deactivated / Closed</option>
-                </select>
+                </Select>
               </div>
             </div>
 
@@ -1200,7 +1201,7 @@ const Fastag = () => {
               </div>
               <div className="form-group">
                 <label className="form-label">Issuing Bank / Provider</label>
-                <select
+                <Select
                   className="form-select"
                   value={renewForm.bankName}
                   onChange={e => setRenewForm({ ...renewForm, bankName: e.target.value })}
@@ -1208,7 +1209,7 @@ const Fastag = () => {
                   {POPULAR_BANKS.map(b => (
                     <option key={b} value={b}>{b}</option>
                   ))}
-                </select>
+                </Select>
               </div>
             </div>
 

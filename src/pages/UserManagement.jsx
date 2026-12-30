@@ -1,10 +1,11 @@
+import Select from '../components/ui/Select';
 // pages/UserManagement.jsx
 import { useState, useEffect } from 'react';
 import { useAuth, PAGE_CONFIG, ACCESS_LEVELS } from '../context/AuthContext';
 import { syncAllFromSheets } from '../store/dataStore';
 import {
   Users, UserPlus, Shield, Key, Edit2, Trash2, CheckCircle2,
-  XCircle, Eye, ShieldCheck, Lock, Search, Filter, AlertTriangle, UserCheck,
+  XCircle, Eye, EyeOff, ShieldCheck, Lock, Search, Filter, AlertTriangle, UserCheck,
   RefreshCw
 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -43,6 +44,8 @@ export default function UserManagement() {
   const [form, setForm] = useState({ ...EMPTY_USER });
   const [deleteDialog, setDeleteDialog] = useState(null);
   const [syncingSheet, setSyncingSheet] = useState(false);
+  const [savingUser, setSavingUser] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
     syncWithSheetNow().catch(() => {});
@@ -70,6 +73,7 @@ export default function UserManagement() {
 
   const openAddModal = () => {
     setSelectedUser(null);
+    setShowPassword(false);
     setForm({
       ...EMPTY_USER,
       permissions: PAGE_CONFIG.reduce((acc, p) => ({ ...acc, [p.key]: ACCESS_LEVELS.VIEW }), {}),
@@ -79,10 +83,12 @@ export default function UserManagement() {
 
   const openEditModal = (user) => {
     setSelectedUser(user);
+    setShowPassword(false);
+    // Never load or display existing passwords on the client.
     setForm({
       name: user.name || '',
       email: user.email || '',
-      password: user.password || '',
+      password: '',
       department: user.department || 'Operations',
       role: user.role || 'user',
       permissions: user.permissions || PAGE_CONFIG.reduce((acc, p) => ({ ...acc, [p.key]: ACCESS_LEVELS.VIEW }), {}),
@@ -132,7 +138,7 @@ export default function UserManagement() {
     }
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!form.name.trim()) {
       toast.error('Please provide the full name.');
@@ -142,8 +148,12 @@ export default function UserManagement() {
       toast.error('Please enter an email address.');
       return;
     }
-    if (!form.password.trim()) {
+    if (modal === 'add' && !form.password.trim()) {
       toast.error('Please set a password.');
+      return;
+    }
+    if (form.password.trim() && form.password.trim().length < 6) {
+      toast.error('Password should be at least 6 characters.');
       return;
     }
 
@@ -157,24 +167,31 @@ export default function UserManagement() {
       return;
     }
 
+    setSavingUser(true);
     try {
+      const payload = { ...form };
+      if (modal === 'edit' && !payload.password.trim()) {
+        delete payload.password; // Preserve existing password in Google Sheet
+      }
       if (modal === 'add') {
-        addUser(form);
+        await addUser(payload);
         toast.success(`User "${form.name}" created successfully!`);
       } else {
-        updateUser(selectedUser.id, form);
+        await updateUser(selectedUser.id, payload);
         toast.success(`User "${form.name}" updated successfully!`);
       }
       setModal(null);
     } catch (err) {
       toast.error(err.message || 'Operation failed');
+    } finally {
+      setSavingUser(false);
     }
   };
 
-  const handleDeleteUser = () => {
+  const handleDeleteUser = async () => {
     if (!deleteDialog) return;
     try {
-      deleteUser(deleteDialog.id);
+      await deleteUser(deleteDialog.id);
       toast.success(`User "${deleteDialog.name}" deleted.`);
       setDeleteDialog(null);
     } catch (err) {
@@ -418,19 +435,23 @@ export default function UserManagement() {
                         )}
                       </td>
 
-                      {/* Password Preview */}
+                      {/* Masked Password Status (never shown in plain text) */}
                       <td>
                         <span style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
                           fontFamily: 'monospace',
                           fontSize: 12.5,
                           background: '#f8fafc',
                           padding: '3px 8px',
                           borderRadius: 6,
                           border: '1px solid #e2e8f0',
-                          color: '#475569',
+                          color: user.hasPassword === false ? '#dc2626' : '#475569',
                           fontWeight: 600,
                         }}>
-                          {user.password}
+                          <Lock size={11} />
+                          {user.hasPassword === false ? 'Not set' : '••••••••'}
                         </span>
                       </td>
 
@@ -446,7 +467,7 @@ export default function UserManagement() {
                           </button>
                           
                           {/* Protect Super Admin & Current User from accidental delete */}
-                          {user.email !== 'admin@passary.com' && !isMe && (
+                          {!isMe && (
                             <button
                               className="btn btn-ghost btn-xs"
                               title="Delete User"
@@ -504,37 +525,56 @@ export default function UserManagement() {
               </div>
 
               <div className="form-group">
-                <label className="form-label">Password <span className="required">*</span></label>
-                <input
-                  className="form-input"
-                  placeholder="Enter secure password"
-                  value={form.password}
-                  onChange={e => setForm(f => ({ ...f, password: e.target.value }))}
-                  required
-                />
+                <label className="form-label">
+                  {modal === 'edit' ? 'New Password (Optional)' : <>Password <span className="required">*</span></>}
+                </label>
+                <div style={{ position: 'relative' }}>
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    className="form-input"
+                    style={{ paddingRight: 40 }}
+                    placeholder={modal === 'edit' ? 'Leave blank to keep current password' : 'Enter secure password (min 6 chars)'}
+                    value={form.password}
+                    onChange={e => setForm(f => ({ ...f, password: e.target.value }))}
+                    required={modal === 'add'}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(v => !v)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    style={{
+                      position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)',
+                      background: 'none', border: 'none', color: '#64748b', cursor: 'pointer',
+                      display: 'flex', alignItems: 'center', padding: 4
+                    }}
+                  >
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
               </div>
 
               <div className="form-group">
                 <label className="form-label">Department</label>
-                <select
+                <Select
                   className="form-select"
                   value={form.department}
                   onChange={e => setForm(f => ({ ...f, department: e.target.value }))}
                 >
                   {DEPARTMENTS.map(d => <option key={d} value={d}>{d}</option>)}
-                </select>
+                </Select>
               </div>
 
               <div className="form-group">
                 <label className="form-label">System Role</label>
-                <select
+                <Select
                   className="form-select"
                   value={form.role}
                   onChange={e => setForm(f => ({ ...f, role: e.target.value }))}
                 >
                   <option value="user">Staff User (Custom Page Permissions)</option>
                   <option value="admin">Super Admin (All Access + User Management)</option>
-                </select>
+                </Select>
               </div>
             </div>
 
@@ -747,12 +787,13 @@ export default function UserManagement() {
               <button
                 type="button"
                 className="btn btn-outline"
+                disabled={savingUser}
                 onClick={() => setModal(null)}
               >
                 Cancel
               </button>
-              <button type="submit" className="btn btn-primary">
-                {modal === 'add' ? 'Create Account' : 'Save Changes'}
+              <button type="submit" className="btn btn-primary" disabled={savingUser}>
+                {savingUser ? 'Saving...' : modal === 'add' ? 'Create Account' : 'Save Changes'}
               </button>
             </div>
           </form>

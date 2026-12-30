@@ -1,0 +1,897 @@
+[
+  {
+    "route": "purchase-car",
+    "buttons": [
+      {
+        "text": "Vehicle 360° Report",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Add New Car",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "All Fuel Types",
+        "title": "All Fuel Types",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View EMI Details (Due in 3d)",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View Details",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Vehicle 360° Report",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Edit Vehicle",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Delete",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View EMI Details (Due in 3d)",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View Details",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Vehicle 360° Report",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Edit Vehicle",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Delete",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View EMI Details (Due in 3d)",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View Details",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Vehicle 360° Report",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Edit Vehicle",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Delete",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View EMI Details (Due in 3d)",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View Details",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Vehicle 360° Report",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Edit Vehicle",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Delete",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View EMI Details (Due in 3d)",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View Details",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Vehicle 360° Report",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Edit Vehicle",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Delete",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View EMI Details (Due in 3d)",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View Details",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Vehicle 360° Report",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Edit Vehicle",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Delete",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View EMI Details (Due in 3d)",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View Details",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Vehicle 360° Report",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Edit Vehicle",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Delete",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View EMI Details (Due in 3d)",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View Details",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Vehicle 360° Report",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Edit Vehicle",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Delete",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View EMI Details (Due in 3d)",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View Details",
+        "disabled": false
+      }
+    ]
+  },
+  {
+    "route": "vehicle-emi",
+    "buttons": [
+      {
+        "text": "Vehicle 360° Report",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Refresh",
+        "title": "Sync with Google Sheets",
+        "disabled": false
+      },
+      {
+        "text": "Add / Link Vehicle",
+        "title": "Add or Manage vehicles",
+        "disabled": false
+      },
+      {
+        "text": "Active EMIs1",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Due Soon (≤ 7 Days)1",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "All EMI Vehicles1",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Paid EMI History1",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Fleet Without EMI11",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Active Pending EMI (1)",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Sent to Payment (0)",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "All Banks (1)",
+        "title": "All Banks (1)",
+        "disabled": false
+      },
+      {
+        "text": "EMI-DEMO-01",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View Complete EMI Breakdown",
+        "disabled": false
+      },
+      {
+        "text": "Complete",
+        "title": "Complete this EMI entry and send to Payment",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Edit EMI Details",
+        "disabled": false
+      }
+    ]
+  },
+  {
+    "route": "insurance",
+    "buttons": [
+      {
+        "text": "Sync with Sheet",
+        "title": "Sync latest records from Google Sheet",
+        "disabled": false
+      },
+      {
+        "text": "Add Insurance",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "All Statuses",
+        "title": "All Statuses",
+        "disabled": false
+      },
+      {
+        "text": "Renew Policy",
+        "title": "Due in 2 days! Click to renew",
+        "disabled": false
+      },
+      {
+        "text": "Details",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Edit",
+        "title": "Edit Insurance Policy",
+        "disabled": false
+      },
+      {
+        "text": "+ Add Policy",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "+ Add Policy",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "+ Add Policy",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "+ Add Policy",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "+ Add Policy",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "+ Add Policy",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "+ Add Policy",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "+ Add Policy",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "+ Add Policy",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "",
+        "disabled": true
+      },
+      {
+        "text": "1",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "2",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "",
+        "disabled": false
+      }
+    ]
+  },
+  {
+    "route": "car-repair",
+    "buttons": [
+      {
+        "text": "New Repair",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "All Statuses",
+        "title": "All Statuses",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View Details & Timeline",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Edit Repair",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Edit Repair Record",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Delete Repair",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View Details & Timeline",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Edit Repair",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Edit Repair Record",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Delete Repair",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "View Details & Timeline",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Edit Repair",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Edit Repair Record",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Delete Repair",
+        "disabled": false
+      }
+    ]
+  },
+  {
+    "route": "challans",
+    "buttons": [
+      {
+        "text": "Refresh from Sheet",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Issue Challan",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Pending (0)",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Complete (0)",
+        "title": "",
+        "disabled": false
+      }
+    ]
+  },
+  {
+    "route": "fastags",
+    "buttons": [
+      {
+        "text": "All (12)",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Active (0)",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Due / Expired (0)",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Not Added (12)",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Add Fastag",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Add Fastag",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Add Fastag",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Add Fastag",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Add Fastag",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Add Fastag",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Add Fastag",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Add Fastag",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Add Fastag",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Add Fastag",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "",
+        "disabled": true
+      },
+      {
+        "text": "1",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "2",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "",
+        "disabled": false
+      }
+    ]
+  },
+  {
+    "route": "vendor-offers",
+    "buttons": [
+      {
+        "text": "Pending Offers2",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Offers History1",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Offer",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Offer",
+        "title": "",
+        "disabled": false
+      }
+    ]
+  },
+  {
+    "route": "approvals",
+    "buttons": [
+      {
+        "text": "Pending Approvals1",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Approvals History0",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Approve",
+        "title": "",
+        "disabled": false
+      }
+    ]
+  },
+  {
+    "route": "delivery",
+    "buttons": [
+      {
+        "text": "Pending Delivery1",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Delivery History0",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Deliver Car",
+        "title": "",
+        "disabled": false
+      }
+    ]
+  },
+  {
+    "route": "delivery-planning",
+    "buttons": [
+      {
+        "text": "Pending Delivery1",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Delivery History0",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Deliver Car",
+        "title": "",
+        "disabled": false
+      }
+    ]
+  },
+  {
+    "route": "accident-claims/claim-of-accident",
+    "buttons": [
+      {
+        "text": "Pending Claims1",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Completed Claims0",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "All Process Statuses",
+        "title": "All Process Statuses",
+        "disabled": false
+      },
+      {
+        "text": "Submit Claim",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Edit Claim Details",
+        "disabled": false
+      }
+    ]
+  },
+  {
+    "route": "users",
+    "buttons": [
+      {
+        "text": "Refresh / Sync",
+        "title": "Refresh & sync with Google Sheet",
+        "disabled": false
+      },
+      {
+        "text": "Add User",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "",
+        "title": "Edit User & Permissions",
+        "disabled": false
+      },
+      {
+        "text": "नई car आई है",
+        "title": "नई car आई है",
+        "disabled": false
+      },
+      {
+        "text": "Purchase Car",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Vehicle on EMIलागू हो तो",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Insuranceलागू हो तो",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Fastagलागू हो तो",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Car Report",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "01Dashboard",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "02Purchase Car",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "03Vehicle on EMI",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "04Challan",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "05Fastag",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "06Insurance",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "07Car Repair",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "08Accident / Insurance Claims",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "09Vendor Offers",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "10Approvals",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "11Delivery Of Car",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "12Payment",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "13Car Report",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "14User Management",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "जानकारी",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "क्या भरना है",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "काम का क्रम",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "क्या भरना है",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Vehicle on EMI",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Insurance",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Fastag",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Challan",
+        "title": "",
+        "disabled": false
+      }
+    ]
+  },
+  {
+    "route": "payment",
+    "buttons": [
+      {
+        "text": "Pending Payment0",
+        "title": "",
+        "disabled": false
+      },
+      {
+        "text": "Payment History0",
+        "title": "",
+        "disabled": false
+      }
+    ]
+  }
+]

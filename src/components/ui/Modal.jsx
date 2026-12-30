@@ -26,7 +26,7 @@ const Modal = ({ isOpen, onClose, title, children, footer, size = 'md', icon: Ic
             )}
             <h2 className="modal-title">{title}</h2>
           </div>
-          <button onClick={onClose} className="btn btn-ghost" style={{ padding: '6px' }}>
+          <button type="button" aria-label="Close dialog" onClick={onClose} className="btn btn-ghost" style={{ padding: '6px' }}>
             <X size={18} />
           </button>
         </div>

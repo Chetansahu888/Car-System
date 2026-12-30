@@ -1,8 +1,18 @@
 // context/AuthContext.jsx
-import { createContext, useContext, useState, useEffect } from 'react';
-import { addUserToSheet, updateUserInSheet, deleteUserFromSheet, pushUsersToSheet, syncUsersFromSheet } from '../store/dataStore';
+import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import {
+  authenticateUser,
+  fetchCurrentUserSession,
+  logoutUserSession,
+  addUserToSheet,
+  updateUserInSheet,
+  deleteUserFromSheet,
+  pushUsersToSheet,
+  syncUsersFromSheet,
+} from '../store/dataStore';
 
 const AUTH_STORAGE_KEY = 'cms_current_user';
+const SESSION_TOKEN_KEY = 'cms_session_token';
 const USERS_STORAGE_KEY = 'cms_users';
 
 export const PAGE_KEYS = {
@@ -43,54 +53,25 @@ export const ACCESS_LEVELS = {
   FULL: 'full',
 };
 
-const DEFAULT_USERS = [
-  {
-    id: 'user_admin',
-    name: 'Super Admin',
-    email: 'admin@passary.com',
-    password: 'admin123',
-    role: 'admin',
-    department: 'Management',
-    avatarColor: '#059669',
-    permissions: PAGE_CONFIG.reduce((acc, p) => ({ ...acc, [p.key]: ACCESS_LEVELS.FULL }), {}),
-    createdAt: '2025-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'user_manager',
-    name: 'Operations Manager',
-    email: 'manager@passary.com',
-    password: 'manager123',
-    role: 'user',
-    department: 'Operations',
-    avatarColor: '#2563eb',
-    permissions: {
-      [PAGE_KEYS.DASHBOARD]: ACCESS_LEVELS.FULL,
-      [PAGE_KEYS.PURCHASE_CAR]: ACCESS_LEVELS.VIEW,
-      [PAGE_KEYS.VEHICLE_EMI]: ACCESS_LEVELS.FULL,
-      [PAGE_KEYS.CHALLANS]: ACCESS_LEVELS.FULL,
-      [PAGE_KEYS.FASTAG]: ACCESS_LEVELS.FULL,
-      [PAGE_KEYS.INSURANCE]: ACCESS_LEVELS.VIEW,
-      [PAGE_KEYS.CAR_REPAIR]: ACCESS_LEVELS.FULL,
-      [PAGE_KEYS.ACCIDENT_CLAIMS]: ACCESS_LEVELS.FULL,
-      [PAGE_KEYS.VENDOR_OFFERS]: ACCESS_LEVELS.FULL,
-      [PAGE_KEYS.APPROVALS]: ACCESS_LEVELS.NONE,
-      [PAGE_KEYS.DELIVERY]: ACCESS_LEVELS.FULL,
-      [PAGE_KEYS.PAYMENT]: ACCESS_LEVELS.NONE,
-    },
-    createdAt: '2025-01-02T00:00:00.000Z',
-  },
-  {
-    id: 'user_viewer',
-    name: 'Audit / Staff Viewer',
-    email: 'viewer@passary.com',
-    password: 'viewer123',
-    role: 'user',
-    department: 'Audit & Compliance',
-    avatarColor: '#d97706',
-    permissions: PAGE_CONFIG.reduce((acc, p) => ({ ...acc, [p.key]: ACCESS_LEVELS.VIEW }), {}),
-    createdAt: '2025-01-03T00:00:00.000Z',
-  },
-];
+// Always strip passwords before storing or rendering user objects on the client.
+const sanitizeUser = (user) => {
+  if (!user || typeof user !== 'object') return null;
+  const { password: _removed, ...safe } = user;
+  if (safe.hasPassword === undefined && _removed !== undefined) {
+    safe.hasPassword = Boolean(_removed);
+  }
+  return safe;
+};
+
+const clearAuthStorage = () => {
+  try {
+    localStorage.removeItem(AUTH_STORAGE_KEY);
+    localStorage.removeItem(SESSION_TOKEN_KEY);
+    localStorage.removeItem(USERS_STORAGE_KEY);
+  } catch {
+    // ignore storage failures
+  }
+};
 
 const AuthContext = createContext(null);
 
@@ -100,13 +81,19 @@ export const AuthProvider = ({ children }) => {
       const stored = localStorage.getItem(USERS_STORAGE_KEY);
       if (stored) {
         const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) {
+          const clean = parsed.map(sanitizeUser).filter(Boolean);
+          // Immediately scrub any legacy plaintext passwords saved before this security fix
+          if (JSON.stringify(parsed) !== JSON.stringify(clean)) {
+            localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(clean));
+          }
+          return clean;
+        }
       }
     } catch {
       // ignore
     }
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(DEFAULT_USERS));
-    return DEFAULT_USERS;
+    return [];
   });
 
   const [currentUser, setCurrentUser] = useState(() => {
@@ -114,7 +101,13 @@ export const AuthProvider = ({ children }) => {
       const stored = localStorage.getItem(AUTH_STORAGE_KEY);
       if (stored) {
         const parsed = JSON.parse(stored);
-        if (parsed && parsed.email) return parsed;
+        if (parsed && parsed.email) {
+          const clean = sanitizeUser(parsed);
+          if (parsed.password !== undefined) {
+            localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(clean));
+          }
+          return clean;
+        }
       }
     } catch {
       // ignore
@@ -124,25 +117,55 @@ export const AuthProvider = ({ children }) => {
 
   const [loading, setLoading] = useState(false);
 
-  // Live listener for 2-way Google Sheet sync updates
+  const logout = useCallback(() => {
+    const token = localStorage.getItem(SESSION_TOKEN_KEY);
+    if (token) {
+      logoutUserSession(token).catch(() => {});
+    }
+    setCurrentUser(null);
+    setUsers([]);
+    clearAuthStorage();
+  }, []);
+
+  // Re-validate session & refresh permissions from Apps Script on app load (no passwords ever fetched).
+  useEffect(() => {
+    const token = localStorage.getItem(SESSION_TOKEN_KEY);
+    if (!token || !currentUser) return;
+    let cancelled = false;
+    fetchCurrentUserSession(token)
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.status === 'success' && res.user) {
+          const safe = sanitizeUser(res.user);
+          setCurrentUser(safe);
+          localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(safe));
+        } else if (res?.status === 'unauthorized') {
+          logout();
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Keep client user list sanitized whenever updated by admin sync
   useEffect(() => {
     const handleSync = () => {
       try {
         const stored = localStorage.getItem(USERS_STORAGE_KEY);
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setUsers(parsed);
+        if (!stored) return;
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) {
+          const clean = parsed.map(sanitizeUser).filter(Boolean);
+          setUsers(clean);
 
-            // If current user credentials or permissions changed in sheet, update active session in real-time
-            const activeRaw = localStorage.getItem(AUTH_STORAGE_KEY);
-            if (activeRaw) {
-              const active = JSON.parse(activeRaw);
-              const found = parsed.find(u => u.email.toLowerCase() === active.email.toLowerCase());
-              if (found) {
-                setCurrentUser(found);
-                localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(found));
-              }
+          const activeRaw = localStorage.getItem(AUTH_STORAGE_KEY);
+          if (activeRaw) {
+            const active = JSON.parse(activeRaw);
+            const found = clean.find(u => u.email.toLowerCase() === active.email.toLowerCase());
+            if (found) {
+              setCurrentUser(found);
+              localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(found));
             }
           }
         }
@@ -152,21 +175,16 @@ export const AuthProvider = ({ children }) => {
     };
 
     window.addEventListener('cms_users_updated', handleSync);
-    window.addEventListener('cms_datastore_updated', handleSync);
-    return () => {
-      window.removeEventListener('cms_users_updated', handleSync);
-      window.removeEventListener('cms_datastore_updated', handleSync);
-    };
+    return () => window.removeEventListener('cms_users_updated', handleSync);
   }, []);
 
-  // Sync users to local storage
   const saveUsers = (updatedUsers) => {
-    setUsers(updatedUsers);
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(updatedUsers));
-    
-    // Update currentUser if modified
+    const clean = updatedUsers.map(sanitizeUser).filter(Boolean);
+    setUsers(clean);
+    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(clean));
+
     if (currentUser) {
-      const active = updatedUsers.find(u => u.id === currentUser.id || u.email.toLowerCase() === currentUser.email.toLowerCase());
+      const active = clean.find(u => u.id === currentUser.id || u.email.toLowerCase() === currentUser.email.toLowerCase());
       if (active) {
         setCurrentUser(active);
         localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(active));
@@ -176,30 +194,23 @@ export const AuthProvider = ({ children }) => {
 
   const login = async (email, password) => {
     setLoading(true);
-    await new Promise(r => setTimeout(r, 200));
-
-    const cleanEmail = (email || '').trim().toLowerCase();
-    const user = users.find(u => u.email.toLowerCase() === cleanEmail);
-
-    if (!user) {
+    try {
+      const cleanEmail = (email || '').trim().toLowerCase();
+      if (!cleanEmail || !password) {
+        throw new Error('Please enter both email and password.');
+      }
+      const res = await authenticateUser(cleanEmail, password);
+      if (res?.status === 'success' && res.user && res.token) {
+        const safeUser = sanitizeUser(res.user);
+        localStorage.setItem(SESSION_TOKEN_KEY, res.token);
+        localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(safeUser));
+        setCurrentUser(safeUser);
+        return safeUser;
+      }
+      throw new Error(res?.message || 'Unable to verify credentials. Please check the deployed Apps Script.');
+    } finally {
       setLoading(false);
-      throw new Error('User not found with this email address.');
     }
-
-    if (user.password !== password) {
-      setLoading(false);
-      throw new Error('Incorrect password. Please try again.');
-    }
-
-    setCurrentUser(user);
-    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(user));
-    setLoading(false);
-    return user;
-  };
-
-  const logout = () => {
-    setCurrentUser(null);
-    localStorage.removeItem(AUTH_STORAGE_KEY);
   };
 
   const hasPageAccess = (pageKey) => {
@@ -224,57 +235,62 @@ export const AuthProvider = ({ children }) => {
     return currentUser.permissions?.[pageKey] || ACCESS_LEVELS.FULL;
   };
 
-  // User Management functions (2-way live sync with Google Sheet Login Page tab)
-  const addUser = (userData) => {
-    const newUser = {
+  const addUser = async (userData) => {
+    const res = await addUserToSheet(userData);
+    if (res?.status !== 'success') {
+      if (res?.status === 'unauthorized') logout();
+      throw new Error(res?.message || 'Could not create user on server.');
+    }
+    const created = sanitizeUser(res.user) || sanitizeUser({
       ...userData,
       id: `user_${Date.now()}`,
+      hasPassword: Boolean(userData.password),
       createdAt: new Date().toISOString(),
       permissions: userData.permissions || PAGE_CONFIG.reduce((acc, p) => ({ ...acc, [p.key]: ACCESS_LEVELS.VIEW }), {}),
-    };
-    const updated = [...users, newUser];
-    saveUsers(updated);
-
-    // 2-Way Sync: send to Google Sheet Login Page
-    addUserToSheet(newUser).catch(err => console.warn('Sheet sync error:', err));
-    return newUser;
+    });
+    saveUsers([...users, created]);
+    return created;
   };
 
-  const updateUser = (userId, updatedData) => {
-    const updated = users.map(u => u.id === userId ? { ...u, ...updatedData, updatedAt: new Date().toISOString() } : u);
-    saveUsers(updated);
-
-    const updatedTarget = updated.find(u => u.id === userId);
-    if (updatedTarget) {
-      // 2-Way Sync: update in Google Sheet Login Page
-      updateUserInSheet(updatedTarget).catch(err => console.warn('Sheet sync error:', err));
+  const updateUser = async (userId, updatedData) => {
+    const target = users.find(u => u.id === userId);
+    if (!target) throw new Error('User not found.');
+    const res = await updateUserInSheet({ ...target, ...updatedData, email: updatedData.email || target.email });
+    if (res?.status !== 'success') {
+      if (res?.status === 'unauthorized') logout();
+      throw new Error(res?.message || 'Could not update user on server.');
     }
+    const safeUpdated = sanitizeUser(res.user) || sanitizeUser({
+      ...target,
+      ...updatedData,
+      hasPassword: Boolean(updatedData.password) || target.hasPassword,
+      updatedAt: new Date().toISOString(),
+    });
+    saveUsers(users.map(u => (u.id === userId ? safeUpdated : u)));
+    return safeUpdated;
   };
 
-  const deleteUser = (userId) => {
+  const deleteUser = async (userId) => {
     if (userId === currentUser?.id) {
       throw new Error('You cannot delete your own logged-in account.');
     }
     const target = users.find(u => u.id === userId);
-    if (target?.email === 'admin@passary.com') {
-      throw new Error('Super Admin account cannot be deleted.');
+    if (!target) throw new Error('User not found.');
+    const res = await deleteUserFromSheet(target.email);
+    if (res?.status !== 'success') {
+      if (res?.status === 'unauthorized') logout();
+      throw new Error(res?.message || 'Could not delete user on server.');
     }
-    const updated = users.filter(u => u.id !== userId);
-    saveUsers(updated);
-
-    if (target) {
-      // 2-Way Sync: delete from Google Sheet Login Page
-      deleteUserFromSheet(target.email).catch(err => console.warn('Sheet sync error:', err));
-    }
-  };
-
-  const resetToDefaultUsers = () => {
-    saveUsers(DEFAULT_USERS);
-    pushUsersToSheet(DEFAULT_USERS).catch(err => console.warn('Sheet sync error:', err));
+    saveUsers(users.filter(u => u.id !== userId));
   };
 
   const syncWithSheetNow = async () => {
-    return await syncUsersFromSheet();
+    try {
+      return await syncUsersFromSheet();
+    } catch (err) {
+      if (/session expired|unauthorized/i.test(err?.message || '')) logout();
+      throw err;
+    }
   };
 
   const pushUsersToSheetNow = async () => {
@@ -296,7 +312,6 @@ export const AuthProvider = ({ children }) => {
         addUser,
         updateUser,
         deleteUser,
-        resetToDefaultUsers,
         syncWithSheetNow,
         pushUsersToSheetNow,
       }}

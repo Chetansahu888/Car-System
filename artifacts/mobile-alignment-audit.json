@@ -1,0 +1,210 @@
+[
+  {
+    "route": "vehicle-emi",
+    "width": 360,
+    "scroll": 360,
+    "main": 360,
+    "content": 360,
+    "offenders": []
+  },
+  {
+    "route": "purchase-car",
+    "width": 360,
+    "scroll": 360,
+    "main": 360,
+    "content": 360,
+    "offenders": []
+  },
+  {
+    "route": "insurance",
+    "width": 360,
+    "scroll": 360,
+    "main": 360,
+    "content": 360,
+    "offenders": []
+  },
+  {
+    "route": "challans",
+    "width": 360,
+    "scroll": 360,
+    "main": 360,
+    "content": 360,
+    "offenders": []
+  },
+  {
+    "route": "fastags",
+    "width": 360,
+    "scroll": 360,
+    "main": 360,
+    "content": 360,
+    "offenders": []
+  },
+  {
+    "route": "car-repair",
+    "width": 360,
+    "scroll": 360,
+    "main": 360,
+    "content": 360,
+    "offenders": []
+  },
+  {
+    "route": "accident-claims",
+    "width": 360,
+    "scroll": 360,
+    "main": 360,
+    "content": 360,
+    "offenders": []
+  },
+  {
+    "route": "vendor-offers",
+    "width": 360,
+    "scroll": 360,
+    "main": 360,
+    "content": 360,
+    "offenders": []
+  },
+  {
+    "route": "approvals",
+    "width": 360,
+    "scroll": 360,
+    "main": 360,
+    "content": 360,
+    "offenders": []
+  },
+  {
+    "route": "delivery",
+    "width": 434,
+    "scroll": 434,
+    "main": 360,
+    "content": 360,
+    "offenders": []
+  },
+  {
+    "route": "payment",
+    "width": 442,
+    "scroll": 442,
+    "main": 360,
+    "content": 360,
+    "offenders": []
+  },
+  {
+    "route": "report",
+    "width": 360,
+    "scroll": 360,
+    "main": 360,
+    "content": 360,
+    "offenders": []
+  },
+  {
+    "route": "users",
+    "width": 360,
+    "scroll": 360,
+    "main": 360,
+    "content": 360,
+    "offenders": []
+  },
+  {
+    "route": "vehicle-emi",
+    "width": 390,
+    "scroll": 390,
+    "main": 390,
+    "content": 390,
+    "offenders": []
+  },
+  {
+    "route": "purchase-car",
+    "width": 390,
+    "scroll": 390,
+    "main": 390,
+    "content": 390,
+    "offenders": []
+  },
+  {
+    "route": "insurance",
+    "width": 390,
+    "scroll": 390,
+    "main": 390,
+    "content": 390,
+    "offenders": []
+  },
+  {
+    "route": "challans",
+    "width": 390,
+    "scroll": 390,
+    "main": 390,
+    "content": 390,
+    "offenders": []
+  },
+  {
+    "route": "fastags",
+    "width": 390,
+    "scroll": 390,
+    "main": 390,
+    "content": 390,
+    "offenders": []
+  },
+  {
+    "route": "car-repair",
+    "width": 390,
+    "scroll": 390,
+    "main": 390,
+    "content": 390,
+    "offenders": []
+  },
+  {
+    "route": "accident-claims",
+    "width": 390,
+    "scroll": 390,
+    "main": 390,
+    "content": 390,
+    "offenders": []
+  },
+  {
+    "route": "vendor-offers",
+    "width": 390,
+    "scroll": 390,
+    "main": 390,
+    "content": 390,
+    "offenders": []
+  },
+  {
+    "route": "approvals",
+    "width": 390,
+    "scroll": 390,
+    "main": 390,
+    "content": 390,
+    "offenders": []
+  },
+  {
+    "route": "delivery",
+    "width": 434,
+    "scroll": 434,
+    "main": 390,
+    "content": 390,
+    "offenders": []
+  },
+  {
+    "route": "payment",
+    "width": 442,
+    "scroll": 442,
+    "main": 390,
+    "content": 390,
+    "offenders": []
+  },
+  {
+    "route": "report",
+    "width": 390,
+    "scroll": 390,
+    "main": 390,
+    "content": 390,
+    "offenders": []
+  },
+  {
+    "route": "users",
+    "width": 390,
+    "scroll": 390,
+    "main": 390,
+    "content": 390,
+    "offenders": []
+  }
+]

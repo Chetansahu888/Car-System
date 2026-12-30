@@ -1,3 +1,4 @@
+import Select from '../components/ui/Select';
 // pages/CarRepair.jsx
 import { useState, useEffect, useCallback } from 'react';
 import { useFirmName } from '../hooks/useFirmName';
@@ -125,7 +126,7 @@ const RepairForm = ({ repair, cars, repairs, claims = [], onClose, onSaved }) =>
         {/* 2. Car Name */}
         <div className="form-group">
           <label className="form-label">Car Name <span className="required">*</span></label>
-          <select
+          <Select
             className={`form-select ${errors.vehicleId ? 'error' : ''}`}
             value={form.vehicleId}
             onChange={e => handleCarSelect(e.target.value)}
@@ -137,7 +138,7 @@ const RepairForm = ({ repair, cars, repairs, claims = [], onClose, onSaved }) =>
                 {c.carName} ({c.vehicleId} - {c.registrationNo})
               </option>
             ))}
-          </select>
+          </Select>
           {errors.vehicleId && <span className="form-error">{errors.vehicleId}</span>}
         </div>
 
@@ -181,7 +182,7 @@ const RepairForm = ({ repair, cars, repairs, claims = [], onClose, onSaved }) =>
         {/* 6. Repair Type: Normal Repair vs Accident */}
         <div className="form-group">
           <label className="form-label">Repair Type <span className="required">*</span></label>
-          <select
+          <Select
             className="form-select"
             value={form.repairType || 'Normal Repair'}
             onChange={e => {
@@ -195,35 +196,35 @@ const RepairForm = ({ repair, cars, repairs, claims = [], onClose, onSaved }) =>
           >
             <option value="Normal Repair">Normal Repair</option>
             <option value="Accident">Accident</option>
-          </select>
+          </Select>
         </div>
 
         {/* 7. Insurance to be claimed (only if Accident) */}
         {form.repairType === 'Accident' && (
           <div className="form-group">
             <label className="form-label">Insurance to be claimed <span className="required">*</span></label>
-            <select
+            <Select
               className="form-select"
               value={form.insuranceToBeClaimed}
               onChange={e => set('insuranceToBeClaimed', e.target.value)}
             >
               <option value="No">No</option>
               <option value="Yes">Yes</option>
-            </select>
+            </Select>
           </div>
         )}
 
         {/* 8. Department */}
         <div className="form-group">
           <label className="form-label">Department</label>
-          <select
+          <Select
             className="form-select"
             value={form.department}
             onChange={e => set('department', e.target.value)}
           >
             <option value="">Select Department</option>
             {DEPARTMENTS.map(d => <option key={d} value={d}>{d}</option>)}
-          </select>
+          </Select>
         </div>
       </div>
 
@@ -331,11 +332,11 @@ const CarRepair = () => {
             <input className="search-input" placeholder="Search repairs by no, vehicle ID, car name, garage..." value={search}
               onChange={e => { setSearch(e.target.value); setPage(1); }} />
           </div>
-          <select className="form-select" style={{ width: 180 }} value={statusFilter}
+          <Select className="form-select" style={{ width: 180 }} value={statusFilter}
             onChange={e => { setStatusFilter(e.target.value); setPage(1); }}>
             <option value="">All Statuses</option>
             {repairStatuses.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
+          </Select>
           {(search || statusFilter) && (
             <button className="btn btn-ghost btn-sm" onClick={() => { setSearch(''); setStatusFilter(''); }}>
               <X size={14} /> Clear

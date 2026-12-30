@@ -8,13 +8,14 @@
     "build": "vite build",
     "lint": "oxlint",
     "test:emi": "node --experimental-vm-modules --test tests/emiSync.test.js tests/emiWorkflow.test.js",
-    "test": "node --experimental-vm-modules --test tests/emiSync.test.js tests/emiWorkflow.test.js tests/sheetRoundTrip.test.js tests/challanWorkflow.test.js tests/fastagWorkflow.test.js",
+    "test": "node --experimental-vm-modules --test tests/emiSync.test.js tests/emiWorkflow.test.js tests/sheetRoundTrip.test.js tests/challanWorkflow.test.js tests/fastagWorkflow.test.js tests/dashboardMetrics.test.js tests/securityAuth.test.js",
     "preview": "vite preview"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",
     "date-fns": "^4.4.0",
     "lucide-react": "^1.39.0",
+    "mermaid": "^13.0.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-hot-toast": "^2.6.0",

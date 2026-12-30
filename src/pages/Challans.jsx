@@ -1,3 +1,4 @@
+import Select from '../components/ui/Select';
 // pages/Challans.jsx
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -487,10 +488,10 @@ const Challans = () => {
       )}
       <Modal isOpen={chooseVehicle} onClose={() => setChooseVehicle(false)} title="Issue Challan — Select Vehicle" size="sm">
         <label className="form-label" htmlFor="challan-vehicle">Vehicle</label>
-        <select id="challan-vehicle" className="form-select" value={vehicleToIssue} onChange={event => setVehicleToIssue(event.target.value)}>
+        <Select id="challan-vehicle" className="form-select" value={vehicleToIssue} onChange={event => setVehicleToIssue(event.target.value)}>
           <option value="">Select vehicle...</option>
           {cars.map(car => <option key={car.vehicleId} value={car.vehicleId}>{car.vehicleId} · {car.carName} · {car.registrationNo}</option>)}
-        </select>
+        </Select>
         <div className="modal-footer"><button type="button" className="btn btn-primary" disabled={!vehicleToIssue} onClick={() => { const car = cars.find(car => car.vehicleId === vehicleToIssue); setChooseVehicle(false); handleActionClick(car); }}>Continue</button></div>
       </Modal>
       <Modal
@@ -620,7 +621,7 @@ const Challans = () => {
             {/* Reason of Challan */}
             <div className="form-group">
               <label className="form-label">Reason of Challan / Violation <span className="required">*</span></label>
-              <select
+              <Select
                 className="form-select"
                 value={formData.reasonCategory}
                 onChange={e => setFormData({ ...formData, reasonCategory: e.target.value })}
@@ -628,7 +629,7 @@ const Challans = () => {
                 {COMMON_CHALLAN_REASONS.map(r => (
                   <option key={r} value={r}>{r}</option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             {/* Additional Reason Details if any */}
@@ -707,7 +708,7 @@ const Challans = () => {
               {/* Payment Status */}
               <div className="form-group">
                 <label className="form-label">Payment Status <span className="required">*</span></label>
-                <select
+                <Select
                   className="form-select"
                   value={formData.paymentStatus}
                   disabled
@@ -716,7 +717,7 @@ const Challans = () => {
                   <option value="Pending">Pending</option>
                   <option value="Paid">Paid</option>
                   <option value="Disputed">Disputed / In Court</option>
-                </select>
+                </Select>
               </div>
 
               {/* Payment Date (if Paid) */}

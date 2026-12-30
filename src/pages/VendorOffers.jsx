@@ -1,3 +1,4 @@
+import Select from '../components/ui/Select';
 // pages/VendorOffers.jsx
 import { useState, useEffect, useCallback } from 'react';
 import { useFirmName } from '../hooks/useFirmName';
@@ -180,14 +181,14 @@ const CreateOfferModal = ({ repair, offer = null, repairTypes, onClose, onSaved 
         {/* 4. Insurance */}
         <div className="form-group">
           <label className="form-label">Insurance <span className="required">*</span></label>
-          <select
+          <Select
             className="form-select"
             value={form.insurance}
             onChange={e => setForm(f => ({ ...f, insurance: e.target.value }))}
           >
             <option value="No">No</option>
             <option value="Yes">Yes</option>
-          </select>
+          </Select>
         </div>
 
         {/* 3. Types Of Repair (Dynamic from Master Sheet Column B) */}
@@ -445,7 +446,7 @@ const VendorOffers = () => {
           </div>
 
           {activeTab === 'history' && (
-            <select
+            <Select
               className="form-select"
               style={{ width: 160 }}
               value={statusFilter}
@@ -455,7 +456,7 @@ const VendorOffers = () => {
               <option value="Pending">Pending</option>
               <option value="Approved">Approved</option>
               <option value="Rejected">Rejected</option>
-            </select>
+            </Select>
           )}
 
           {(search || statusFilter) && (

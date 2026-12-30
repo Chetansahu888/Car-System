@@ -1,0 +1,342 @@
+{
+  "status": "passed",
+  "viewports": [
+    {
+      "width": 320,
+      "scroll": 320,
+      "controls": [
+        {
+          "text": "Vehicle 360° Report",
+          "left": 16,
+          "right": 304
+        },
+        {
+          "text": "Refresh",
+          "left": 16,
+          "right": 136.859375
+        },
+        {
+          "text": "Add / Link Vehicle",
+          "left": 146.859375,
+          "right": 304
+        },
+        {
+          "text": "1Active EMIs Running1 vehicles with active lo",
+          "left": 16,
+          "right": 154
+        },
+        {
+          "text": "₹15,000Monthly CommitmentTotal monthly instal",
+          "left": 166,
+          "right": 304
+        },
+        {
+          "text": "ALERT1Due in ≤ 7 Days1 payments due soon!",
+          "left": 16,
+          "right": 154
+        },
+        {
+          "text": "₹14,85,000Total Balance LeftOutstanding loan ",
+          "left": 166,
+          "right": 304
+        },
+        {
+          "text": "All Banks (1)Demo Bank",
+          "left": 31,
+          "right": 289
+        }
+      ],
+      "columns": "138px 138px"
+    },
+    {
+      "width": 360,
+      "scroll": 360,
+      "controls": [
+        {
+          "text": "Vehicle 360° Report",
+          "left": 16,
+          "right": 344
+        },
+        {
+          "text": "Refresh",
+          "left": 16,
+          "right": 154.25
+        },
+        {
+          "text": "Add / Link Vehicle",
+          "left": 164.25,
+          "right": 344
+        },
+        {
+          "text": "1Active EMIs Running1 vehicles with active lo",
+          "left": 16,
+          "right": 174
+        },
+        {
+          "text": "₹15,000Monthly CommitmentTotal monthly instal",
+          "left": 186,
+          "right": 344
+        },
+        {
+          "text": "ALERT1Due in ≤ 7 Days1 payments due soon!",
+          "left": 16,
+          "right": 174
+        },
+        {
+          "text": "₹14,85,000Total Balance LeftOutstanding loan ",
+          "left": 186,
+          "right": 344
+        },
+        {
+          "text": "All Banks (1)Demo Bank",
+          "left": 31,
+          "right": 329
+        }
+      ],
+      "columns": "158px 158px"
+    },
+    {
+      "width": 390,
+      "scroll": 390,
+      "controls": [
+        {
+          "text": "Vehicle 360° Report",
+          "left": 16,
+          "right": 374
+        },
+        {
+          "text": "Refresh",
+          "left": 16,
+          "right": 167.296875
+        },
+        {
+          "text": "Add / Link Vehicle",
+          "left": 177.296875,
+          "right": 374
+        },
+        {
+          "text": "1Active EMIs Running1 vehicles with active lo",
+          "left": 16,
+          "right": 189
+        },
+        {
+          "text": "₹15,000Monthly CommitmentTotal monthly instal",
+          "left": 201,
+          "right": 374
+        },
+        {
+          "text": "ALERT1Due in ≤ 7 Days1 payments due soon!",
+          "left": 16,
+          "right": 189
+        },
+        {
+          "text": "₹14,85,000Total Balance LeftOutstanding loan ",
+          "left": 201,
+          "right": 374
+        },
+        {
+          "text": "All Banks (1)Demo Bank",
+          "left": 31,
+          "right": 359
+        }
+      ],
+      "columns": "173px 173px"
+    },
+    {
+      "width": 430,
+      "scroll": 430,
+      "controls": [
+        {
+          "text": "Vehicle 360° Report",
+          "left": 16,
+          "right": 413.984375
+        },
+        {
+          "text": "Refresh",
+          "left": 16,
+          "right": 184.6875
+        },
+        {
+          "text": "Add / Link Vehicle",
+          "left": 194.6875,
+          "right": 413.984375
+        },
+        {
+          "text": "1Active EMIs Running1 vehicles with active lo",
+          "left": 16,
+          "right": 209
+        },
+        {
+          "text": "₹15,000Monthly CommitmentTotal monthly instal",
+          "left": 221,
+          "right": 414
+        },
+        {
+          "text": "ALERT1Due in ≤ 7 Days1 payments due soon!",
+          "left": 16,
+          "right": 209
+        },
+        {
+          "text": "₹14,85,000Total Balance LeftOutstanding loan ",
+          "left": 221,
+          "right": 414
+        },
+        {
+          "text": "All Banks (1)Demo Bank",
+          "left": 31,
+          "right": 399
+        }
+      ],
+      "columns": "193px 193px"
+    },
+    {
+      "width": 768,
+      "scroll": 768,
+      "controls": [
+        {
+          "text": "Vehicle 360° Report",
+          "left": 16,
+          "right": 752
+        },
+        {
+          "text": "Refresh",
+          "left": 16,
+          "right": 331.640625
+        },
+        {
+          "text": "Add / Link Vehicle",
+          "left": 341.640625,
+          "right": 752
+        },
+        {
+          "text": "1Active EMIs Running1 vehicles with active lo",
+          "left": 16,
+          "right": 378
+        },
+        {
+          "text": "₹15,000Monthly CommitmentTotal monthly instal",
+          "left": 390,
+          "right": 752
+        },
+        {
+          "text": "ALERT1Due in ≤ 7 Days1 payments due soon!",
+          "left": 16,
+          "right": 378
+        },
+        {
+          "text": "₹14,85,000Total Balance LeftOutstanding loan ",
+          "left": 390,
+          "right": 752
+        },
+        {
+          "text": "All Banks (1)Demo Bank",
+          "left": 31,
+          "right": 737
+        }
+      ],
+      "columns": "362px 362px"
+    },
+    {
+      "width": 1024,
+      "scroll": 1018,
+      "controls": [
+        {
+          "text": "Vehicle 360° Report",
+          "left": 307,
+          "right": 490.46875
+        },
+        {
+          "text": "Refresh",
+          "left": 500.46875,
+          "right": 609.75
+        },
+        {
+          "text": "Add / Link Vehicle",
+          "left": 619.75,
+          "right": 793.28125
+        },
+        {
+          "text": "1Active EMIs Running1 vehicles with active lo",
+          "left": 307,
+          "right": 522.65625
+        },
+        {
+          "text": "₹15,000Monthly CommitmentTotal monthly instal",
+          "left": 538.65625,
+          "right": 754.328125
+        },
+        {
+          "text": "ALERT1Due in ≤ 7 Days1 payments due soon!",
+          "left": 770.328125,
+          "right": 986
+        },
+        {
+          "text": "₹14,85,000Total Balance LeftOutstanding loan ",
+          "left": 307,
+          "right": 522.65625
+        },
+        {
+          "text": "All Banks (1)Demo Bank",
+          "left": 674.265625,
+          "right": 834.265625
+        }
+      ],
+      "columns": "215.656px 215.672px 215.672px"
+    },
+    {
+      "width": 1440,
+      "scroll": 1440,
+      "controls": [
+        {
+          "text": "Vehicle 360° Report",
+          "left": 921.71875,
+          "right": 1105.1875
+        },
+        {
+          "text": "Refresh",
+          "left": 1115.1875,
+          "right": 1224.46875
+        },
+        {
+          "text": "Add / Link Vehicle",
+          "left": 1234.46875,
+          "right": 1408
+        },
+        {
+          "text": "1Active EMIs Running1 vehicles with active lo",
+          "left": 307,
+          "right": 570.25
+        },
+        {
+          "text": "₹15,000Monthly CommitmentTotal monthly instal",
+          "left": 586.25,
+          "right": 849.5
+        },
+        {
+          "text": "ALERT1Due in ≤ 7 Days1 payments due soon!",
+          "left": 865.5,
+          "right": 1128.75
+        },
+        {
+          "text": "₹14,85,000Total Balance LeftOutstanding loan ",
+          "left": 1144.75,
+          "right": 1408
+        },
+        {
+          "text": "All Banks (1)Demo Bank",
+          "left": 720,
+          "right": 880
+        }
+      ],
+      "columns": "263.25px 263.25px 263.25px 263.25px"
+    }
+  ],
+  "checks": [
+    "Populated loan with Indian currency amounts",
+    "Action buttons fit",
+    "Summary cards fit",
+    "Bank filter fits",
+    "EMI tabs scroll and switch",
+    "No runtime errors"
+  ]
+}

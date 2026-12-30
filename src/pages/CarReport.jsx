@@ -616,7 +616,7 @@ export default function CarReport() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
             <div style={{ fontSize: 18, fontWeight: 900, color: '#0f172a', letterSpacing: '-0.3px', textTransform: 'uppercase' }}>
-              Passary Fleet Management System
+              Passary Car Management System
             </div>
             <div style={{ fontSize: 13, fontWeight: 700, color: '#334155', marginTop: 2 }}>
               Vehicle Report
@@ -693,7 +693,7 @@ export default function CarReport() {
       }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 14 }}>
           {/* Search Dropdown Combo Box */}
-          <div ref={searchContainerRef} style={{ position: 'relative', flex: '1 1 360px', minWidth: 280 }}>
+          <div className="report-vehicle-combobox" ref={searchContainerRef} style={{ position: 'relative', flex: '1 1 360px', minWidth: 280 }}>
             <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: '#475569', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.6px' }}>
               Select Fleet Vehicle
             </label>
@@ -746,7 +746,7 @@ export default function CarReport() {
 
             {/* Dropdown Results List */}
             {isDropdownOpen && (
-              <div style={{
+              <div className="report-vehicle-options" style={{
                 position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0, zIndex: 100,
                 background: '#ffffff', borderRadius: 10, border: '1px solid #cbd5e1',
                 boxShadow: '0 10px 25px rgba(0, 0, 0, 0.08)', maxHeight: 340, overflowY: 'auto'
@@ -983,9 +983,9 @@ export default function CarReport() {
                 </div>
                 <div style={{
                   fontSize: 12, marginTop: 4, fontWeight: 700,
-                  color: insuranceRenewalDetails?.daysLeft < 0 ? '#dc2626' : (insuranceRenewalDetails?.daysLeft <= 30 ? '#d97706' : '#059669')
+                  color: insuranceRenewalDetails?.daysLeft != null && insuranceRenewalDetails.daysLeft < 0 ? '#dc2626' : (insuranceRenewalDetails?.daysLeft != null && insuranceRenewalDetails.daysLeft <= 30 ? '#d97706' : '#059669')
                 }}>
-                  {insuranceRenewalDetails?.daysLeft !== null ? (
+                  {insuranceRenewalDetails?.daysLeft != null ? (
                     insuranceRenewalDetails.daysLeft < 0
                       ? `Expired ${Math.abs(insuranceRenewalDetails.daysLeft)} days ago`
                       : `Active • Due in ${insuranceRenewalDetails.daysLeft} days`
@@ -1282,9 +1282,9 @@ export default function CarReport() {
                   </div>
                   <div style={{
                     fontSize: 11.5, fontWeight: 700, marginTop: 2,
-                    color: insuranceRenewalDetails?.daysLeft < 0 ? '#dc2626' : (insuranceRenewalDetails?.daysLeft <= 30 ? '#d97706' : '#059669')
+                    color: insuranceRenewalDetails?.daysLeft != null && insuranceRenewalDetails.daysLeft < 0 ? '#dc2626' : (insuranceRenewalDetails?.daysLeft != null && insuranceRenewalDetails.daysLeft <= 30 ? '#d97706' : '#059669')
                   }}>
-                    {insuranceRenewalDetails?.daysLeft !== null ? (
+                    {insuranceRenewalDetails?.daysLeft != null ? (
                       insuranceRenewalDetails.daysLeft < 0
                         ? `Policy Expired (${Math.abs(insuranceRenewalDetails.daysLeft)} days overdue)`
                         : `${insuranceRenewalDetails.daysLeft} days remaining for renewal`
@@ -1928,25 +1928,32 @@ export default function CarReport() {
                     </div>
                   </div>
 
-                  {/* HISTORICAL MAINTENANCE TABLE (MATCHING SECTION 2 POLICY RENEWAL HISTORICAL LOG) */}
+                  {/* HISTORICAL MAINTENANCE AUDIT STATEMENT */}
                   <div style={{ marginTop: 18 }}>
-                    <div style={{ fontSize: 12.5, fontWeight: 700, color: '#0f172a', marginBottom: 8 }}>
-                      Maintenance & Service Orders Historical Log
+                    <div style={{
+                      display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8,
+                      padding: '9px 14px', background: '#f1f5f9', border: '1.5px solid #cbd5e1',
+                      borderBottom: 'none', borderRadius: '8px 8px 0 0'
+                    }}>
+                      <span style={{ fontSize: 12, fontWeight: 800, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+                        Maintenance & Service Statement
+                      </span>
+                      <span style={{ fontSize: 11.5, fontWeight: 700, color: '#334155', fontVariantNumeric: 'tabular-nums' }}>
+                        {carRepairs.length} {carRepairs.length === 1 ? 'Entry' : 'Entries'} · Total: <strong style={{ color: '#0f172a' }}>{formatINR(totalRepairSpent)}</strong>
+                      </span>
                     </div>
-                    <div style={{ overflowX: 'auto', border: '1.5px solid #cbd5e1', borderRadius: 8, background: '#ffffff' }}>
-                      <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: 920 }}>
+                    <div style={{ overflowX: 'auto', border: '1.5px solid #cbd5e1', borderRadius: '0 0 8px 8px', background: '#ffffff' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 12.5 }}>
                         <thead>
-                          <tr style={{ background: '#f8fafc', borderBottom: '2px solid #e2e8f0' }}>
-                            <th scope="col" style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>Firm Name</th>
-                            <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', whiteSpace: 'nowrap' }}>Job Order</th>
-                            <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', whiteSpace: 'nowrap' }}>Service Date</th>
-                            <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', whiteSpace: 'nowrap' }}>Issue Classification</th>
-                            <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px' }}>Reason / Nature of Problem</th>
-                            <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px' }}>Parts Serviced / Work Performed</th>
-                            <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', whiteSpace: 'nowrap' }}>Workshop & Driver</th>
-                            <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', whiteSpace: 'nowrap' }}>Invoiced (₹)</th>
-                            <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', whiteSpace: 'nowrap' }}>Invoice Copy</th>
-                            <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', whiteSpace: 'nowrap' }}>Status</th>
+                          <tr style={{ background: '#f8fafc', borderBottom: '1.5px solid #cbd5e1' }}>
+                            <th scope="col" style={{ padding: '9px 10px', fontSize: 10.5, fontWeight: 800, color: '#475569', textTransform: 'uppercase', width: 38, textAlign: 'center', borderRight: '1px solid #e2e8f0' }}>#</th>
+                            <th scope="col" style={{ padding: '9px 12px', fontSize: 10.5, fontWeight: 800, color: '#475569', textTransform: 'uppercase', whiteSpace: 'nowrap', borderRight: '1px solid #e2e8f0' }}>Job Order / Date</th>
+                            <th scope="col" style={{ padding: '9px 12px', fontSize: 10.5, fontWeight: 800, color: '#475569', textTransform: 'uppercase', whiteSpace: 'nowrap', borderRight: '1px solid #e2e8f0' }}>Type</th>
+                            <th scope="col" style={{ padding: '9px 12px', fontSize: 10.5, fontWeight: 800, color: '#475569', textTransform: 'uppercase', borderRight: '1px solid #e2e8f0' }}>Issue & Work Performed</th>
+                            <th scope="col" style={{ padding: '9px 12px', fontSize: 10.5, fontWeight: 800, color: '#475569', textTransform: 'uppercase', borderRight: '1px solid #e2e8f0' }}>Workshop / Driver</th>
+                            <th scope="col" style={{ padding: '9px 12px', fontSize: 10.5, fontWeight: 800, color: '#475569', textTransform: 'uppercase', textAlign: 'right', whiteSpace: 'nowrap', borderRight: '1px solid #e2e8f0' }}>Amount (₹)</th>
+                            <th scope="col" style={{ padding: '9px 10px', fontSize: 10.5, fontWeight: 800, color: '#475569', textTransform: 'uppercase', textAlign: 'center', whiteSpace: 'nowrap', borderRight: '1px solid #e2e8f0' }}>Bill</th>
+                            <th scope="col" style={{ padding: '9px 12px', fontSize: 10.5, fontWeight: 800, color: '#475569', textTransform: 'uppercase', textAlign: 'center', whiteSpace: 'nowrap' }}>Status</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1954,86 +1961,49 @@ export default function CarReport() {
                             const audit = getRepairAuditDetails(rep, idx);
 
                             return (
-                              <tr key={rep.repairNo || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                <td style={{ padding: '10px 14px', whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{currentCar.firmName || '—'}</td>
-                                <td style={{ padding: '10px 14px', fontFamily: 'monospace', fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                                  #{audit.repairNo}
+                              <tr key={rep.repairNo || idx} style={{ borderBottom: '1px solid #e2e8f0', background: idx % 2 === 1 ? '#f8fafc' : '#ffffff' }}>
+                                <td style={{ padding: '10px 10px', textAlign: 'center', color: '#64748b', fontWeight: 700, fontVariantNumeric: 'tabular-nums', borderRight: '1px solid #f1f5f9' }}>{idx + 1}</td>
+                                <td style={{ padding: '10px 12px', whiteSpace: 'nowrap', borderRight: '1px solid #f1f5f9' }}>
+                                  <div style={{ fontFamily: 'monospace', fontWeight: 800, color: '#0f172a' }}>#{audit.repairNo}</div>
+                                  <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>{formatDate(audit.date)}</div>
                                 </td>
-                                <td style={{ padding: '10px 14px', color: '#334155', whiteSpace: 'nowrap' }}>
-                                  {formatDate(audit.date)}
+                                <td style={{ padding: '10px 12px', whiteSpace: 'nowrap', borderRight: '1px solid #f1f5f9' }}>
+                                  <span style={{
+                                    display: 'inline-block', lineHeight: 1.3, whiteSpace: 'nowrap',
+                                    fontSize: 10.5, fontWeight: 700, padding: '2px 8px', borderRadius: 4,
+                                    background: audit.isAccidental ? '#fef2f2' : '#f1f5f9',
+                                    color: audit.isAccidental ? '#991b1b' : '#334155',
+                                    border: `1px solid ${audit.isAccidental ? '#fca5a5' : '#cbd5e1'}`
+                                  }}>
+                                    {audit.isAccidental ? 'Accident' : 'Routine'}
+                                  </span>
                                 </td>
-                                <td style={{ padding: '10px 14px', whiteSpace: 'nowrap' }}>
-                                  {audit.isAccidental ? (
-                                    <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 4, background: '#fee2e2', color: '#991b1b', border: '1px solid #fca5a5' }}>
-                                      Accident
-                                    </span>
-                                  ) : (
-                                    <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 4, background: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1' }}>
-                                      Normal Service
-                                    </span>
+                                <td style={{ padding: '10px 12px', color: '#0f172a', borderRight: '1px solid #f1f5f9' }}>
+                                  <div style={{ fontWeight: 600 }}>{audit.reason || '—'}</div>
+                                  {audit.partsList.length > 0 && (
+                                    <div style={{ fontSize: 11, color: '#475569', marginTop: 2 }}>
+                                      Work: {audit.partsList.join(', ')}
+                                    </div>
                                   )}
-                                </td>
-                                <td style={{ padding: '10px 14px', maxWidth: 220, color: '#0f172a', fontWeight: 600 }}>
-                                  <div>{audit.reason || '—'}</div>
                                   {audit.claimNo && (
-                                    <div style={{ fontSize: 11, color: '#991b1b', marginTop: 2 }}>
-                                      Claim #{audit.claimNo}
+                                    <div style={{ fontSize: 10.5, color: '#991b1b', fontWeight: 700, marginTop: 2 }}>
+                                      Claim Ref: #{audit.claimNo}
                                     </div>
                                   )}
                                 </td>
-                                <td style={{ padding: '10px 14px', maxWidth: 220 }}>
-                                  {audit.partsList.length > 0 ? (
-                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                                      {audit.partsList.map((p, pi) => (
-                                        <span key={pi} style={{ fontSize: 10.5, background: '#f8fafc', color: '#334155', padding: '2px 6px', borderRadius: 4, border: '1px solid #cbd5e1', fontWeight: 600 }}>
-                                          {p}
-                                        </span>
-                                      ))}
-                                    </div>
-                                  ) : (
-                                    <span style={{ fontSize: 12, color: '#94a3b8' }}>—</span>
-                                  )}
-                                </td>
-                                <td style={{ padding: '10px 14px', color: '#334155', whiteSpace: 'nowrap' }}>
+                                <td style={{ padding: '10px 12px', color: '#334155', borderRight: '1px solid #f1f5f9' }}>
                                   <div style={{ fontWeight: 600, color: '#0f172a' }}>{audit.garage}</div>
-                                  <div style={{ fontSize: 11, color: '#64748b' }}>Driver: {audit.custodian}</div>
+                                  <div style={{ fontSize: 11, color: '#64748b', marginTop: 1 }}>Driver: {audit.custodian}</div>
                                 </td>
-                                <td style={{ padding: '10px 14px', fontWeight: 800, color: audit.cost ? '#059669' : '#0f172a', whiteSpace: 'nowrap' }}>
+                                <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: '#0f172a', whiteSpace: 'nowrap', borderRight: '1px solid #f1f5f9' }}>
                                   {audit.cost ? formatINR(audit.cost) : '—'}
                                 </td>
-                                <td style={{ padding: '10px 14px', whiteSpace: 'nowrap' }}>
+                                <td style={{ padding: '10px 10px', textAlign: 'center', whiteSpace: 'nowrap', borderRight: '1px solid #f1f5f9' }}>
                                   {audit.invoiceUrl ? (
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                    <>
                                       <button
                                         type="button"
-                                        onClick={() => setPreviewInvoiceModal({
-                                          url: audit.invoiceUrl,
-                                          repairNo: audit.repairNo,
-                                          garage: audit.garage,
-                                          cost: audit.cost
-                                        })}
-                                        style={{
-                                          width: 32, height: 32, borderRadius: 5, border: '1px solid #cbd5e1',
-                                          overflow: 'hidden', cursor: 'pointer', background: '#f8fafc',
-                                          display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                                          padding: 0, flexShrink: 0
-                                        }}
-                                        title="Click to view invoice copy"
-                                      >
-                                        <img
-                                          src={getInvoiceImageSrc(audit.invoiceUrl)}
-                                          alt="Invoice"
-                                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                                          onError={(e) => {
-                                            e.target.style.display = 'none';
-                                            if (e.target.parentNode) {
-                                              e.target.parentNode.innerHTML = '<span style="font-size:9px;font-weight:700;color:#059669;">BILL</span>';
-                                            }
-                                          }}
-                                        />
-                                      </button>
-                                      <button
-                                        type="button"
+                                        className="no-print"
                                         onClick={() => setPreviewInvoiceModal({
                                           url: audit.invoiceUrl,
                                           repairNo: audit.repairNo,
@@ -2049,14 +2019,16 @@ export default function CarReport() {
                                       >
                                         <Eye size={11} /> View
                                       </button>
-                                    </div>
+                                      <span className="print-only" style={{ display: 'none', fontSize: 11, fontWeight: 700, color: '#166534' }}>Attached</span>
+                                    </>
                                   ) : (
                                     <span style={{ color: '#94a3b8', fontSize: 12 }}>—</span>
                                   )}
                                 </td>
-                                <td style={{ padding: '10px 14px', whiteSpace: 'nowrap' }}>
+                                <td style={{ padding: '10px 12px', textAlign: 'center', whiteSpace: 'nowrap' }}>
                                   <span style={{
-                                    fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 4,
+                                    display: 'inline-block', lineHeight: 1.35, whiteSpace: 'nowrap',
+                                    fontSize: 10.5, fontWeight: 700, padding: '3px 8px', borderRadius: 4,
                                     background: audit.status === 'Payment Completed' ? '#f0fdf4' : '#fef3c7',
                                     color: audit.status === 'Payment Completed' ? '#166534' : '#92400e',
                                     border: `1px solid ${audit.status === 'Payment Completed' ? '#bbf7d0' : '#fde68a'}`
@@ -2068,6 +2040,17 @@ export default function CarReport() {
                             );
                           })}
                         </tbody>
+                        <tfoot>
+                          <tr style={{ background: '#f1f5f9', borderTop: '1.5px solid #cbd5e1' }}>
+                            <td colSpan={5} style={{ padding: '9px 12px', fontSize: 11.5, fontWeight: 800, color: '#334155', textTransform: 'uppercase', textAlign: 'right', borderRight: '1px solid #e2e8f0' }}>
+                              Total Maintenance Invoiced
+                            </td>
+                            <td style={{ padding: '9px 12px', fontSize: 12.5, fontWeight: 900, color: '#0f172a', textAlign: 'right', fontVariantNumeric: 'tabular-nums', borderRight: '1px solid #e2e8f0', whiteSpace: 'nowrap' }}>
+                              {formatINR(totalRepairSpent)}
+                            </td>
+                            <td colSpan={2} style={{ padding: '9px 12px' }} />
+                          </tr>
+                        </tfoot>
                       </table>
                     </div>
                   </div>
@@ -2722,93 +2705,126 @@ export default function CarReport() {
                     </div>
                   </div>
 
-                  {/* HISTORICAL CHALLANS TABLE */}
-                  <div style={{ marginTop: 18 }}>
-                    <div style={{ fontSize: 12.5, fontWeight: 700, color: '#0f172a', marginBottom: 8 }}>
-                      Traffic Violations & Challans Historical Log
-                    </div>
-                    <div style={{ overflowX: 'auto', border: '1.5px solid #cbd5e1', borderRadius: 8, background: '#ffffff' }}>
-                      <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: 860 }}>
-                        <thead>
-                          <tr style={{ background: '#f8fafc', borderBottom: '2px solid #e2e8f0' }}>
-                            <th scope="col" style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>Firm Name</th>
-                            <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', whiteSpace: 'nowrap' }}>Notice No.</th>
-                            <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', whiteSpace: 'nowrap' }}>Date</th>
-                            <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px' }}>Offense Category & Reason</th>
-                            <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px' }}>Location / City</th>
-                            <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', whiteSpace: 'nowrap' }}>Driver</th>
-                            <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', whiteSpace: 'nowrap' }}>Penalty (₹)</th>
-                            <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', whiteSpace: 'nowrap' }}>Notice Copy</th>
-                            <th style={{ padding: '10px 14px', fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', whiteSpace: 'nowrap' }}>Status</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {carChallans.map((ch, idx) => {
-                            const isPaid = (ch.paymentStatus || ch.status) === 'Paid';
-                            const amt = Number(String(ch.challanAmount || ch.amount || 0).replace(/[^0-9.-]+/g, '')) || 0;
+                  {/* HISTORICAL CHALLANS AUDIT STATEMENT */}
+                  {(() => {
+                    const totalChallanAmt = carChallans.reduce((s, ch) => s + (Number(String(ch.challanAmount || ch.amount || 0).replace(/[^0-9.-]+/g, '')) || 0), 0);
+                    const unpaidChallanAmt = carChallans.reduce((s, ch) => {
+                      const paid = (ch.paymentStatus || ch.status) === 'Paid';
+                      const amt = Number(String(ch.challanAmount || ch.amount || 0).replace(/[^0-9.-]+/g, '')) || 0;
+                      return paid ? s : s + amt;
+                    }, 0);
+                    return (
+                      <div style={{ marginTop: 18 }}>
+                        <div style={{
+                          display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8,
+                          padding: '9px 14px', background: '#f1f5f9', border: '1.5px solid #cbd5e1',
+                          borderBottom: 'none', borderRadius: '8px 8px 0 0'
+                        }}>
+                          <span style={{ fontSize: 12, fontWeight: 800, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+                            Traffic Violations & Challan Statement
+                          </span>
+                          <span style={{ fontSize: 11.5, fontWeight: 700, color: '#334155', fontVariantNumeric: 'tabular-nums' }}>
+                            {carChallans.length} {carChallans.length === 1 ? 'Notice' : 'Notices'} · Total: <strong style={{ color: '#0f172a' }}>{formatINR(totalChallanAmt)}</strong>
+                            {unpaidChallanAmt > 0 && <> · Unpaid: <strong style={{ color: '#b91c1c' }}>{formatINR(unpaidChallanAmt)}</strong></>}
+                          </span>
+                        </div>
+                        <div style={{ overflowX: 'auto', border: '1.5px solid #cbd5e1', borderRadius: '0 0 8px 8px', background: '#ffffff' }}>
+                          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 12.5 }}>
+                            <thead>
+                              <tr style={{ background: '#f8fafc', borderBottom: '1.5px solid #cbd5e1' }}>
+                                <th scope="col" style={{ padding: '9px 10px', fontSize: 10.5, fontWeight: 800, color: '#475569', textTransform: 'uppercase', width: 38, textAlign: 'center', borderRight: '1px solid #e2e8f0' }}>#</th>
+                                <th scope="col" style={{ padding: '9px 12px', fontSize: 10.5, fontWeight: 800, color: '#475569', textTransform: 'uppercase', whiteSpace: 'nowrap', borderRight: '1px solid #e2e8f0' }}>Challan No. / Date</th>
+                                <th scope="col" style={{ padding: '9px 12px', fontSize: 10.5, fontWeight: 800, color: '#475569', textTransform: 'uppercase', borderRight: '1px solid #e2e8f0' }}>Offense & Details</th>
+                                <th scope="col" style={{ padding: '9px 12px', fontSize: 10.5, fontWeight: 800, color: '#475569', textTransform: 'uppercase', borderRight: '1px solid #e2e8f0' }}>Location</th>
+                                <th scope="col" style={{ padding: '9px 12px', fontSize: 10.5, fontWeight: 800, color: '#475569', textTransform: 'uppercase', borderRight: '1px solid #e2e8f0' }}>Driver</th>
+                                <th scope="col" style={{ padding: '9px 12px', fontSize: 10.5, fontWeight: 800, color: '#475569', textTransform: 'uppercase', textAlign: 'right', whiteSpace: 'nowrap', borderRight: '1px solid #e2e8f0' }}>Penalty (₹)</th>
+                                <th scope="col" style={{ padding: '9px 10px', fontSize: 10.5, fontWeight: 800, color: '#475569', textTransform: 'uppercase', textAlign: 'center', whiteSpace: 'nowrap', borderRight: '1px solid #e2e8f0' }}>Notice</th>
+                                <th scope="col" style={{ padding: '9px 12px', fontSize: 10.5, fontWeight: 800, color: '#475569', textTransform: 'uppercase', textAlign: 'center', whiteSpace: 'nowrap' }}>Status</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {carChallans.map((ch, idx) => {
+                                const isPaid = (ch.paymentStatus || ch.status) === 'Paid';
+                                const amt = Number(String(ch.challanAmount || ch.amount || 0).replace(/[^0-9.-]+/g, '')) || 0;
 
-                            return (
-                              <tr key={ch.challanNo || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                <td style={{ padding: '10px 14px', whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{currentCar.firmName || '—'}</td>
-                                <td style={{ padding: '10px 14px', fontFamily: 'monospace', fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                                  #{ch.challanNo || `CHL-${idx + 1}`}
+                                return (
+                                  <tr key={ch.challanNo || idx} style={{ borderBottom: '1px solid #e2e8f0', background: idx % 2 === 1 ? '#f8fafc' : '#ffffff' }}>
+                                    <td style={{ padding: '10px 10px', textAlign: 'center', color: '#64748b', fontWeight: 700, fontVariantNumeric: 'tabular-nums', borderRight: '1px solid #f1f5f9' }}>{idx + 1}</td>
+                                    <td style={{ padding: '10px 12px', whiteSpace: 'nowrap', borderRight: '1px solid #f1f5f9' }}>
+                                      <div style={{ fontFamily: 'monospace', fontWeight: 800, color: '#0f172a' }}>#{ch.challanNo || `CHL-${idx + 1}`}</div>
+                                      <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>{formatDate(ch.dateOfChallan || ch.timestamp || ch.createdAt)}</div>
+                                    </td>
+                                    <td style={{ padding: '10px 12px', color: '#0f172a', borderRight: '1px solid #f1f5f9' }}>
+                                      <div style={{ fontWeight: 600 }}>{ch.reasonCategory || ch.reasonOfChallan || 'Traffic Offense'}</div>
+                                      {ch.reasonDetails && (
+                                        <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>{ch.reasonDetails}</div>
+                                      )}
+                                    </td>
+                                    <td style={{ padding: '10px 12px', color: '#334155', borderRight: '1px solid #f1f5f9' }}>
+                                      {ch.location || '—'}
+                                    </td>
+                                    <td style={{ padding: '10px 12px', color: '#334155', borderRight: '1px solid #f1f5f9' }}>
+                                      <div style={{ fontWeight: 600, color: '#0f172a' }}>{ch.driverName || '—'}</div>
+                                      {ch.driverMobile && <div style={{ fontSize: 11, color: '#64748b' }}>{ch.driverMobile}</div>}
+                                    </td>
+                                    <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: isPaid ? '#166534' : '#b91c1c', whiteSpace: 'nowrap', borderRight: '1px solid #f1f5f9' }}>
+                                      {formatINR(amt)}
+                                    </td>
+                                    <td style={{ padding: '10px 10px', textAlign: 'center', whiteSpace: 'nowrap', borderRight: '1px solid #f1f5f9' }}>
+                                      {ch.documentUrl ? (
+                                        <>
+                                          <button
+                                            type="button"
+                                            className="no-print"
+                                            onClick={() => openDocument(ch.documentUrl, `challan_${ch.challanNo || 'doc'}`)}
+                                            style={{
+                                              display: 'inline-flex', alignItems: 'center', gap: 4,
+                                              padding: '3px 8px', borderRadius: 4, fontSize: 11, fontWeight: 700,
+                                              background: '#f0fdf4', color: '#166534', border: '1px solid #bbf7d0',
+                                              cursor: 'pointer'
+                                            }}
+                                          >
+                                            <Eye size={11} /> View
+                                          </button>
+                                          <span className="print-only" style={{ display: 'none', fontSize: 11, fontWeight: 700, color: '#166534' }}>Attached</span>
+                                        </>
+                                      ) : (
+                                        <span style={{ color: '#94a3b8', fontSize: 12 }}>—</span>
+                                      )}
+                                    </td>
+                                    <td style={{ padding: '10px 12px', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                                      <span style={{
+                                        display: 'inline-block', lineHeight: 1.35, whiteSpace: 'nowrap',
+                                        fontSize: 10.5, fontWeight: 700, padding: '3px 8px', borderRadius: 4,
+                                        background: isPaid ? '#f0fdf4' : '#fee2e2',
+                                        color: isPaid ? '#166534' : '#991b1b',
+                                        border: `1px solid ${isPaid ? '#bbf7d0' : '#fca5a5'}`
+                                      }}>
+                                        {ch.paymentStatus || ch.status || 'Pending'}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                            <tfoot>
+                              <tr style={{ background: '#f1f5f9', borderTop: '1.5px solid #cbd5e1' }}>
+                                <td colSpan={5} style={{ padding: '9px 12px', fontSize: 11.5, fontWeight: 800, color: '#334155', textTransform: 'uppercase', textAlign: 'right', borderRight: '1px solid #e2e8f0' }}>
+                                  Total Challan Penalty
                                 </td>
-                                <td style={{ padding: '10px 14px', color: '#334155', whiteSpace: 'nowrap' }}>
-                                  {formatDate(ch.dateOfChallan || ch.timestamp || ch.createdAt)}
+                                <td style={{ padding: '9px 12px', fontSize: 12.5, fontWeight: 900, color: '#0f172a', textAlign: 'right', fontVariantNumeric: 'tabular-nums', borderRight: '1px solid #e2e8f0', whiteSpace: 'nowrap' }}>
+                                  {formatINR(totalChallanAmt)}
                                 </td>
-                                <td style={{ padding: '10px 14px', maxWidth: 220, color: '#0f172a' }}>
-                                  <div style={{ fontWeight: 600 }}>{ch.reasonCategory || 'Traffic Offense'}</div>
-                                  {ch.reasonDetails && (
-                                    <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
-                                      {ch.reasonDetails}
-                                    </div>
-                                  )}
-                                </td>
-                                <td style={{ padding: '10px 14px', color: '#334155' }}>
-                                  {ch.location || '—'}
-                                </td>
-                                <td style={{ padding: '10px 14px', color: '#334155', whiteSpace: 'nowrap' }}>
-                                  <div>{ch.driverName || '—'}</div>
-                                  {ch.driverMobile && <div style={{ fontSize: 11, color: '#64748b' }}>{ch.driverMobile}</div>}
-                                </td>
-                                <td style={{ padding: '10px 14px', fontWeight: 800, color: isPaid ? '#059669' : '#dc2626', whiteSpace: 'nowrap' }}>
-                                  {formatINR(amt)}
-                                </td>
-                                <td style={{ padding: '10px 14px', whiteSpace: 'nowrap' }}>
-                                  {ch.documentUrl ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => openDocument(ch.documentUrl, `challan_${ch.challanNo || 'doc'}`)}
-                                      style={{
-                                        display: 'inline-flex', alignItems: 'center', gap: 4,
-                                        padding: '3px 8px', borderRadius: 4, fontSize: 11, fontWeight: 700,
-                                        background: '#f0fdf4', color: '#166534', border: '1px solid #bbf7d0',
-                                        cursor: 'pointer'
-                                      }}
-                                    >
-                                      <Eye size={11} /> View
-                                    </button>
-                                  ) : (
-                                    <span style={{ color: '#94a3b8', fontSize: 12 }}>—</span>
-                                  )}
-                                </td>
-                                <td style={{ padding: '10px 14px', whiteSpace: 'nowrap' }}>
-                                  <span style={{
-                                    fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 4,
-                                    background: isPaid ? '#f0fdf4' : '#fee2e2',
-                                    color: isPaid ? '#166534' : '#991b1b',
-                                    border: `1px solid ${isPaid ? '#bbf7d0' : '#fca5a5'}`
-                                  }}>
-                                    {ch.paymentStatus || ch.status || 'Pending'}
-                                  </span>
+                                <td colSpan={2} style={{ padding: '9px 12px', fontSize: 11, fontWeight: 700, color: unpaidChallanAmt > 0 ? '#b91c1c' : '#166534', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                                  {unpaidChallanAmt > 0 ? `Unpaid: ${formatINR(unpaidChallanAmt)}` : 'All Cleared'}
                                 </td>
                               </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
+                            </tfoot>
+                          </table>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </>
               ) : (
                 <div style={{ padding: '20px 16px', textAlign: 'center', background: '#f8fafc', borderRadius: 8, color: '#64748b', fontSize: 13 }}>
@@ -2947,22 +2963,24 @@ export default function CarReport() {
         </div>
       )}
 
-      {/* ─── LANDSCAPE PRINT FORMATTING ─── */}
+      {/* ─── PRINT FORMATTING (ZERO SCROLLBARS, NO SIDEBAR OFFSET) ─── */}
       <style>{`
         @page {
           size: A4 landscape;
-          margin: 8mm 10mm;
+          margin: 8mm;
         }
 
         @media print {
-          html, body {
+          html, body, #root {
             background: #ffffff !important;
             color: #0f172a !important;
-            font-size: 9.5pt !important;
+            font-size: 8.5pt !important;
             line-height: 1.3 !important;
             width: 100% !important;
+            height: auto !important;
             margin: 0 !important;
             padding: 0 !important;
+            overflow: visible !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
@@ -2970,6 +2988,7 @@ export default function CarReport() {
           /* Hide screen headers, navigations, sidebars and all interactive buttons */
           .no-print,
           .sidebar,
+          .sidebar-overlay,
           .header,
           .mobile-menu-btn,
           button,
@@ -2981,31 +3000,49 @@ export default function CarReport() {
             display: block !important;
           }
 
-          /* Full-width container reset */
-          .car-report-page,
-          .main-content,
-          .app-layout {
+          /* Reset flex wrapper & layout containers so print fills 100% of paper width */
+          #root > div,
+          .layout-main,
+          .layout-main.sidebar-collapsed,
+          .page-content,
+          .car-report-page {
+            display: block !important;
             margin: 0 !important;
+            margin-left: 0 !important;
+            margin-right: 0 !important;
             padding: 0 !important;
-            max-width: 100% !important;
+            max-width: none !important;
             width: 100% !important;
+            min-height: 0 !important;
+            position: static !important;
+            transform: none !important;
+            overflow: visible !important;
             box-shadow: none !important;
             border: none !important;
+            background: #ffffff !important;
           }
 
-          /* Header Banner in Landscape */
+          /* Never show scrollbars or clip wide tables in print/PDF */
+          .car-report-page * {
+            overflow: visible !important;
+            overflow-x: visible !important;
+            overflow-y: visible !important;
+            box-sizing: border-box !important;
+          }
+
+          /* Header Banner */
           .print-only:first-of-type {
             margin-bottom: 10px !important;
             padding-bottom: 8px !important;
             border-bottom: 2px solid #0f172a !important;
           }
 
-          /* Vehicle Profile Card in Landscape */
+          /* Vehicle Profile Card */
           .vehicle-profile-card {
             border: 1.5px solid #94a3b8 !important;
             border-top: 3.5px solid #0f172a !important;
             border-radius: 8px !important;
-            padding: 12px 16px !important;
+            padding: 12px 14px !important;
             margin-bottom: 12px !important;
             box-shadow: none !important;
             page-break-inside: avoid !important;
@@ -3013,74 +3050,98 @@ export default function CarReport() {
           }
 
           .vehicle-profile-card h2 {
-            font-size: 18px !important;
+            font-size: 16px !important;
             margin: 6px 0 4px !important;
           }
 
-          /* 4 KPI cards grid row in landscape */
           .vehicle-profile-card > div:last-child {
+            display: grid !important;
+            grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
             margin-top: 10px !important;
             padding-top: 10px !important;
-            gap: 10px !important;
+            gap: 8px !important;
           }
 
           .vehicle-profile-card > div:last-child > div {
-            padding: 8px 12px !important;
+            padding: 7px 10px !important;
             border-radius: 6px !important;
             border: 1px solid #cbd5e1 !important;
           }
 
           .vehicle-profile-card > div:last-child > div > div:nth-child(2) {
-            font-size: 16px !important;
+            font-size: 14px !important;
             margin-top: 2px !important;
           }
 
-          /* Break each major section to a new page */
+          /* Flow sections naturally without giant blank pages */
           .print-page-break {
-            page-break-before: always !important;
-            break-before: page !important;
+            page-break-before: auto !important;
+            break-before: auto !important;
           }
 
           /* Report Section Cards */
           .report-card {
             box-shadow: none !important;
-            border: 1.5px solid #cbd5e1 !important;
-            border-radius: 8px !important;
-            padding: 14px 18px !important;
-            margin-bottom: 0 !important;
+            border: 1px solid #cbd5e1 !important;
+            border-radius: 6px !important;
+            padding: 10px 12px !important;
+            margin-bottom: 12px !important;
             page-break-inside: avoid !important;
             break-inside: avoid !important;
+            width: 100% !important;
+            max-width: 100% !important;
           }
 
           .report-card h3 {
-            font-size: 14px !important;
+            font-size: 12.5px !important;
           }
 
-          /* Clean Landscape Tables */
-          table {
+          /* Fit EVERY table cleanly within page width — zero scrollbars, zero clipping */
+          .car-report-page table {
             width: 100% !important;
+            min-width: 0 !important;
+            max-width: 100% !important;
+            table-layout: auto !important;
+            border-collapse: collapse !important;
             page-break-inside: auto !important;
           }
 
-          tr {
+          .car-report-page thead {
+            display: table-header-group !important;
+          }
+
+          .car-report-page tr {
             page-break-inside: avoid !important;
             break-inside: avoid !important;
           }
 
-          th, td {
-            padding: 6px 9px !important;
-            font-size: 8.5pt !important;
+          .car-report-page th,
+          .car-report-page td {
+            padding: 4px 5px !important;
+            font-size: 7.2pt !important;
+            line-height: 1.25 !important;
+            white-space: normal !important;
+            word-break: break-word !important;
+            overflow-wrap: anywhere !important;
+            max-width: none !important;
+          }
+
+          /* Keep status pills & badges crisp with zero line-overlap in print */
+          .car-report-page td span[style*="background"] {
+            display: inline-block !important;
+            line-height: 1.35 !important;
+            vertical-align: middle !important;
+            white-space: nowrap !important;
           }
 
           /* Formal Signoff Block */
           .print-signoff {
             page-break-inside: avoid !important;
             break-inside: avoid !important;
-            margin-top: 18px !important;
-            padding-top: 12px !important;
+            margin-top: 14px !important;
+            padding-top: 10px !important;
           }
 
-          /* Ensure high fidelity borders and background colors in PDF output */
           * {
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;

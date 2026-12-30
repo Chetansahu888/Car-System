@@ -1,12 +1,11 @@
 // components/layout/Header.jsx
-import { Search, Bell, Menu, User, ChevronDown, LogOut, ShieldCheck, Users, Lock } from 'lucide-react';
+import { Menu, ChevronDown, LogOut, Users } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import toast from 'react-hot-toast';
 
 const Header = ({ onMenuToggle, collapsed, onToggleSidebar }) => {
-  const [search, setSearch] = useState('');
   const [profileDropdown, setProfileDropdown] = useState(false);
   
   const dropdownRef = useRef(null);
@@ -47,9 +46,10 @@ const Header = ({ onMenuToggle, collapsed, onToggleSidebar }) => {
             background: '#ffffff', border: '1.5px solid #e2f0e7', borderRadius: 10,
             width: 38, height: 38, display: 'flex', alignItems: 'center', justifyContent: 'center',
             color: '#059669', cursor: 'pointer', transition: 'all 0.15s',
-            boxShadow: '0 2px 5px rgba(5, 150, 105, 0.1)'
+            boxShadow: 'none'
           }}
           className="mobile-menu-btn"
+          aria-label={collapsed ? 'Expand sidebar' : 'Toggle menu'}
           title={collapsed ? "Expand Sidebar" : "Toggle Sidebar / Menu"}
         >
           <Menu size={19} strokeWidth={2.2} />
@@ -61,7 +61,7 @@ const Header = ({ onMenuToggle, collapsed, onToggleSidebar }) => {
             width: 34, height: 34, borderRadius: 10,
             background: '#ffffff', border: '1.5px solid #e2f0e7',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            boxShadow: '0 2px 6px rgba(5, 150, 105, 0.12)',
+            boxShadow: 'none',
             overflow: 'hidden', padding: 3
           }}>
             <img src="/passary-logo.png" alt="Passary Logo" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
@@ -72,39 +72,6 @@ const Header = ({ onMenuToggle, collapsed, onToggleSidebar }) => {
         </div>
 
         <div style={{ flex: 1 }} />
-
-        {/* Search */}
-        <div className="search-wrapper" style={{ maxWidth: 360, width: '100%' }}>
-          <Search size={15} className="search-icon" />
-          <input
-            className="search-input"
-            placeholder="Search fleet, claims, repairs..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            style={{ width: '100%' }}
-          />
-        </div>
-
-        {/* Notifications */}
-        <button
-          style={{
-            position: 'relative', background: '#ffffff',
-            border: '1px solid #e2e8f0', borderRadius: 12,
-            width: 40, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center',
-            cursor: 'pointer', color: '#64748b', transition: 'all 0.15s'
-          }}
-          onMouseEnter={(e) => { e.currentTarget.style.color = '#059669'; e.currentTarget.style.borderColor = '#a7f3d0'; }}
-          onMouseLeave={(e) => { e.currentTarget.style.color = '#64748b'; e.currentTarget.style.borderColor = '#e2e8f0'; }}
-        >
-          <Bell size={18} />
-          <span style={{
-            position: 'absolute', top: -3, right: -3, width: 18, height: 18,
-            background: '#ef4444',
-            borderRadius: '50%', fontSize: 10, fontWeight: 800, color: 'white',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            border: '2px solid #ffffff'
-          }}>3</span>
-        </button>
 
         {/* User Profile Dropdown Container */}
         <div style={{ position: 'relative' }} ref={dropdownRef}>
@@ -120,7 +87,7 @@ const Header = ({ onMenuToggle, collapsed, onToggleSidebar }) => {
           >
             <div style={{
               width: 32, height: 32, borderRadius: 10,
-              background: isAdmin ? 'linear-gradient(135deg, #059669, #047857)' : 'linear-gradient(135deg, #3b82f6, #1d4ed8)',
+              background: isAdmin ? '#047857' : '#475569',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               color: '#ffffff', fontWeight: 800, fontSize: 13,
             }}>
@@ -172,7 +139,7 @@ const Header = ({ onMenuToggle, collapsed, onToggleSidebar }) => {
                     borderRadius: 6,
                     textTransform: 'uppercase',
                   }}>
-                    {isAdmin ? 'Full Administrator' : 'Staff RBAC'}
+                    {isAdmin ? 'Full Administrator' : 'Staff'}
                   </span>
                 </div>
               </div>

@@ -47,50 +47,22 @@ export default function Login() {
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',
-      background: 'radial-gradient(ellipse at top left, #ecfdf5 0%, #f0fdf4 40%, #f8fafc 100%)',
+      background: '#f5f6f8',
       padding: '24px 16px',
       position: 'relative',
       overflow: 'hidden',
     }}>
-      {/* Subtle background ambient circles */}
-      <div style={{
-        position: 'absolute',
-        top: -120,
-        right: -120,
-        width: 420,
-        height: 420,
-        borderRadius: '50%',
-        background: 'radial-gradient(circle, rgba(5, 150, 105, 0.12) 0%, rgba(5, 150, 105, 0) 70%)',
-        pointerEvents: 'none',
-      }} />
-      <div style={{
-        position: 'absolute',
-        bottom: -100,
-        left: -100,
-        width: 380,
-        height: 380,
-        borderRadius: '50%',
-        background: 'radial-gradient(circle, rgba(37, 99, 235, 0.08) 0%, rgba(37, 99, 235, 0) 70%)',
-        pointerEvents: 'none',
-      }} />
-
       <div style={{
         maxWidth: 420,
         width: '100%',
         background: '#ffffff',
-        borderRadius: 20,
-        boxShadow: '0 20px 50px -12px rgba(5, 150, 105, 0.15), 0 0 1px 1px rgba(0, 0, 0, 0.04)',
+        borderRadius: 12,
+        boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)',
         border: '1px solid #e2f0e7',
         overflow: 'hidden',
         position: 'relative',
         zIndex: 10,
       }}>
-        {/* Top Accent Gradient Line */}
-        <div style={{
-          height: 5,
-          background: 'linear-gradient(90deg, #059669, #10b981, #34d399)',
-        }} />
-
         <div style={{ padding: '36px 30px' }}>
           {/* Logo & Branding */}
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: 28, textAlign: 'center' }}>
@@ -103,7 +75,7 @@ export default function Login() {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              boxShadow: '0 8px 20px rgba(5, 150, 105, 0.14)',
+              boxShadow: 'none',
               overflow: 'hidden',
               padding: 6,
               marginBottom: 16,
@@ -252,7 +224,7 @@ export default function Login() {
                 width: '100%',
                 padding: '12px 20px',
                 borderRadius: 10,
-                background: 'linear-gradient(135deg, #059669, #047857)',
+                background: '#047857',
                 color: '#ffffff',
                 border: 'none',
                 fontSize: 14.5,
@@ -262,11 +234,9 @@ export default function Login() {
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: 8,
-                boxShadow: '0 8px 18px rgba(5, 150, 105, 0.25)',
+                boxShadow: 'none',
                 transition: 'all 0.18s ease',
               }}
-              onMouseEnter={(e) => { e.currentTarget.style.transform = 'translateY(-1px)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.transform = 'none'; }}
             >
               {submitting ? (
                 <>

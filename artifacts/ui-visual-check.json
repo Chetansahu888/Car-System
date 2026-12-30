@@ -1,0 +1,39 @@
+{
+  "status": "passed",
+  "viewports": [
+    {
+      "width": 1440,
+      "scrollWidth": 1434,
+      "metrics": 13
+    },
+    {
+      "width": 1024,
+      "scrollWidth": 1018,
+      "metrics": 13
+    },
+    {
+      "width": 768,
+      "scrollWidth": 762,
+      "metrics": 13
+    },
+    {
+      "width": 390,
+      "scrollWidth": 390,
+      "metrics": 13
+    },
+    {
+      "width": 360,
+      "scrollWidth": 360,
+      "metrics": 13
+    }
+  ],
+  "checks": [
+    "13 metrics visible",
+    "mobile menu open and close",
+    "vehicle metric navigates to purchase page",
+    "vehicle form opens on mobile without overflow",
+    "desktop and mobile login render",
+    "no runtime exceptions"
+  ],
+  "externalServices": "Blocked during verification; isolated browser profile"
+}

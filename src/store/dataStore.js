@@ -1,7 +1,7 @@
 // store/dataStore.js
 // Dual-layer data store: Synchronous local state + background sync to connected Google Sheets API.
 
-import { getScriptUrl, fetchFromSheet, sendToSheet } from '../api/googleSheetsClient';
+import { getScriptUrl, fetchFromSheet, sendToSheet, postJsonToSheet } from '../api/googleSheetsClient';
 import { mergeEmiRows, emiLoanNo } from '../utils/emiSync';
 import { createEmiPayment, isEmiPayment, applyEmiPayments, normalizePaymentStatus } from '../utils/emiWorkflow';
 import { mapPaymentToSheet, mergeSheetPayments, vehiclePayNumberUpdates, mapSheetRowToPayment, paymentKey } from '../utils/paymentSheet';
@@ -101,11 +101,10 @@ export const mapUserToSheet = (user) => {
     return 'None';
   };
 
-  return {
+  const mapped = {
     "Timestamp": user.createdAt || user.timestamp || createTimestamp(),
     "Name": user.name || '',
     "User": user.email || '',
-    "Password": user.password || '',
     "Role": user.role === 'admin' ? 'Admin' : 'User',
     "Department": user.department || 'Operations',
     "Dashboard": formatLevel('dashboard'),
@@ -122,6 +121,11 @@ export const mapUserToSheet = (user) => {
     "Payment": formatLevel('payment'),
     "Car Report": formatLevel('report'),
   };
+  // Only include Password when explicitly entered (preserves existing password on edit).
+  if (typeof user.password === 'string' && user.password.trim() !== '') {
+    mapped["Password"] = user.password.trim();
+  }
+  return mapped;
 };
 
 export const mapSheetRowToUser = (row, index) => {
@@ -153,7 +157,7 @@ export const mapSheetRowToUser = (row, index) => {
   }
 
   const rawRole = get('Role', 'role').toLowerCase();
-  const isAdmin = rawRole === 'admin' || rawRole === 'super admin' || cleanEmail === 'admin@passary.com';
+  const isAdmin = rawRole === 'admin' || rawRole === 'super admin';
   const role = isAdmin ? 'admin' : 'user';
   const department = get('Department', 'department') || (isAdmin ? 'Management' : 'Operations');
 
@@ -188,11 +192,12 @@ export const mapSheetRowToUser = (row, index) => {
     }
   });
 
+  // NEVER expose or fabricate passwords on the client.
   return {
     id: get('id') || `user_${cleanEmail.replace(/[^a-z0-9]/gi, '_')}`,
     name,
     email: email.trim(),
-    password: password || 'pass123',
+    hasPassword: Boolean(password || row.hasPassword),
     role,
     department,
     avatarColor: isAdmin ? '#059669' : '#2563eb',
@@ -1670,22 +1675,7 @@ export const syncAllFromSheets = async (silent = false, waitForFresh = false) =>
         }
       }
 
-      // 7. Login Page / Users
-      const loginSheet = getSheetDataFromRemote(remoteData, ['Login Page', 'loginpage', 'Login', 'Users']);
-      if (loginSheet && Array.isArray(loginSheet.data)) {
-        const mappedUsers = loginSheet.data.map(mapSheetRowToUser).filter(Boolean);
-        if (mappedUsers.length > 0) {
-          const currentUsersRaw = localStorage.getItem('cms_users');
-          const currentUsers = currentUsersRaw ? JSON.parse(currentUsersRaw) : [];
-          if (JSON.stringify(currentUsers) !== JSON.stringify(mappedUsers)) {
-            localStorage.setItem('cms_users', JSON.stringify(mappedUsers));
-            changed = true;
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('cms_users_updated', { detail: mappedUsers }));
-            }
-          }
-        }
-      }
+      // 7. Login Page is NEVER synced through public GET; sessions & users use authenticated POST endpoints.
 
       if (changed) {
         notifyStoreUpdate();
@@ -3514,75 +3504,102 @@ export const deleteFastag = async (vehicleId) => {
   return true;
 };
 
-// ─── LOGIN PAGE / USER MANAGEMENT LIVE SYNC ─────────────────────────────────
-export const pushUsersToSheet = async (usersList = null) => {
-  const users = usersList || load(KEYS.USERS);
-  if (!users || users.length === 0) return false;
-
-  let allSuccess = true;
-  for (const user of users) {
-    const mapped = mapUserToSheet(user);
-    const ok = await sendToSheet({
-      action: 'update',
-      sheetName: 'Login Page',
-      keyField: 'User',
-      keyValue: user.email,
-      data: mapped
-    });
-    if (!ok) allSuccess = false;
+// ─── SECURE SERVER-SIDE AUTH & USER MANAGEMENT ──────────────────────────────
+const getStoredSessionToken = () => {
+  try {
+    return typeof localStorage !== 'undefined' ? (localStorage.getItem('cms_session_token') || '') : '';
+  } catch {
+    return '';
   }
-  return allSuccess;
 };
 
-export const addUserToSheet = async (user) => {
-  return await sendToSheet({
-    action: 'add',
-    sheetName: 'Login Page',
-    data: mapUserToSheet(user)
+export const authenticateUser = async (email, password) => {
+  return await postJsonToSheet({
+    action: 'login',
+    email: String(email || '').trim(),
+    password: String(password ?? ''),
   });
 };
 
-export const updateUserInSheet = async (user) => {
-  return await sendToSheet({
-    action: 'update',
+export const fetchCurrentUserSession = async (token = null) => {
+  const sessionToken = token || getStoredSessionToken();
+  if (!sessionToken) return { status: 'unauthorized', message: 'Not logged in.' };
+  return await postJsonToSheet({ action: 'get_me', token: sessionToken });
+};
+
+export const logoutUserSession = async (token = null) => {
+  const sessionToken = token || getStoredSessionToken();
+  if (!sessionToken) return { status: 'success' };
+  return await postJsonToSheet({ action: 'logout', token: sessionToken });
+};
+
+export const pushUsersToSheet = async (usersList = null, token = null) => {
+  const sessionToken = token || getStoredSessionToken();
+  const users = usersList || load(KEYS.USERS);
+  if (!users || users.length === 0 || !sessionToken) return false;
+
+  const res = await postJsonToSheet({
+    action: 'sync_all_users',
     sheetName: 'Login Page',
+    token: sessionToken,
+    data: users.map(mapUserToSheet),
+  });
+  return res?.status === 'success';
+};
+
+export const addUserToSheet = async (user, token = null) => {
+  const sessionToken = token || getStoredSessionToken();
+  return await postJsonToSheet({
+    action: 'add_user',
+    sheetName: 'Login Page',
+    token: sessionToken,
+    data: mapUserToSheet(user),
+  });
+};
+
+export const updateUserInSheet = async (user, token = null) => {
+  const sessionToken = token || getStoredSessionToken();
+  return await postJsonToSheet({
+    action: 'update_user',
+    sheetName: 'Login Page',
+    token: sessionToken,
     keyField: 'User',
     keyValue: user.email,
-    data: mapUserToSheet(user)
+    data: mapUserToSheet(user),
   });
 };
 
-export const deleteUserFromSheet = async (userEmail) => {
-  return await sendToSheet({
-    action: 'delete',
+export const deleteUserFromSheet = async (userEmail, token = null) => {
+  const sessionToken = token || getStoredSessionToken();
+  return await postJsonToSheet({
+    action: 'delete_user',
     sheetName: 'Login Page',
+    token: sessionToken,
     keyField: 'User',
     keyValue: userEmail,
-    data: { User: userEmail }
+    data: { User: userEmail },
   });
 };
 
-export const syncUsersFromSheet = async () => {
-  let remote = await fetchFromSheet('get_LoginPage', 'Login Page');
-  if (!remote || !Array.isArray(remote) || remote.length === 0) {
-    const all = await fetchFromSheet('getAll');
-    if (all && typeof all === 'object') {
-      const loginKey = Object.keys(all).find(k => k.toLowerCase().replace(/[^a-z0-9]/g, '').includes('login'));
-      if (loginKey && Array.isArray(all[loginKey])) {
-        remote = all[loginKey];
-      }
+export const syncUsersFromSheet = async (token = null) => {
+  const sessionToken = token || getStoredSessionToken();
+  if (!sessionToken) return null;
+  const res = await postJsonToSheet({
+    action: 'get_users',
+    sheetName: 'Login Page',
+    token: sessionToken,
+  });
+  if (res?.status === 'success' && Array.isArray(res.users)) {
+    const cleanUsers = res.users.map(({ password, ...rest }) => rest);
+    localStorage.setItem(KEYS.USERS, JSON.stringify(cleanUsers));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('cms_users_updated', { detail: cleanUsers }));
+      window.dispatchEvent(new CustomEvent('cms_datastore_updated'));
     }
+    return cleanUsers;
   }
-  if (Array.isArray(remote)) {
-    const mapped = remote.map(mapSheetRowToUser).filter(Boolean);
-    if (mapped.length > 0) {
-      localStorage.setItem(KEYS.USERS, JSON.stringify(mapped));
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('cms_users_updated', { detail: mapped }));
-        window.dispatchEvent(new CustomEvent('cms_datastore_updated'));
-      }
-      return mapped;
-    }
+  if (res?.status === 'unauthorized') {
+    throw new Error(res.message || 'Session expired. Please log in again.');
   }
   return null;
 };

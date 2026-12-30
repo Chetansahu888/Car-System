@@ -1,0 +1,122 @@
+{
+  "status": "passed",
+  "forms": [
+    {
+      "route": "accident-claims/process-of-claim",
+      "action": "Update Process",
+      "layouts": [
+        {
+          "width": 320,
+          "left": 12,
+          "right": 308,
+          "bottom": 832,
+          "bodyWidth": 288,
+          "bodyScroll": 288
+        },
+        {
+          "width": 390,
+          "left": 12,
+          "right": 378,
+          "bottom": 832,
+          "bodyWidth": 358,
+          "bodyScroll": 358
+        },
+        {
+          "width": 768,
+          "left": 12,
+          "right": 756,
+          "bottom": 832,
+          "bodyWidth": 736,
+          "bodyScroll": 736
+        },
+        {
+          "width": 1440,
+          "left": 320,
+          "right": 1120,
+          "bottom": 820,
+          "bodyWidth": 792,
+          "bodyScroll": 792
+        }
+      ],
+      "dropdownsChecked": 2
+    },
+    {
+      "route": "accident-claims/claim-settlement",
+      "action": "Settle Claim",
+      "layouts": [
+        {
+          "width": 320,
+          "left": 12,
+          "right": 308,
+          "bottom": 832,
+          "bodyWidth": 288,
+          "bodyScroll": 288
+        },
+        {
+          "width": 390,
+          "left": 12,
+          "right": 378,
+          "bottom": 832,
+          "bodyWidth": 358,
+          "bodyScroll": 358
+        },
+        {
+          "width": 768,
+          "left": 12,
+          "right": 756,
+          "bottom": 804.75,
+          "bodyWidth": 736,
+          "bodyScroll": 736
+        },
+        {
+          "width": 1440,
+          "left": 320,
+          "right": 1120,
+          "bottom": 800.625,
+          "bodyWidth": 792,
+          "bodyScroll": 792
+        }
+      ],
+      "dropdownsChecked": 1
+    },
+    {
+      "route": "accident-claims/claim-amount-received",
+      "action": "Record Amount Received",
+      "layouts": [
+        {
+          "width": 320,
+          "left": 12,
+          "right": 308,
+          "bottom": 832,
+          "bodyWidth": 288,
+          "bodyScroll": 288
+        },
+        {
+          "width": 390,
+          "left": 12,
+          "right": 378,
+          "bottom": 832,
+          "bodyWidth": 358,
+          "bodyScroll": 358
+        },
+        {
+          "width": 768,
+          "left": 12,
+          "right": 756,
+          "bottom": 832,
+          "bodyWidth": 736,
+          "bodyScroll": 736
+        },
+        {
+          "width": 1440,
+          "left": 320,
+          "right": 1120,
+          "bottom": 820,
+          "bodyWidth": 792,
+          "bodyScroll": 792
+        }
+      ],
+      "dropdownsChecked": 1
+    }
+  ]
+}

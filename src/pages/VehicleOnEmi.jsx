@@ -1,3 +1,4 @@
+import Select from '../components/ui/Select';
 // pages/VehicleOnEmi.jsx
 import { Fragment, useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -855,11 +856,11 @@ const VehicleOnEmi = () => {
   const pagedCars = filteredCars.slice((page - 1) * ITEMS_PER_PAGE, page * ITEMS_PER_PAGE);
 
   return (
-    <div>
+    <div className="emi-page">
       {!canEdit && <ReadOnlyNotice moduleName="Vehicle on EMI Records" />}
 
       {/* Page Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24, flexWrap: 'wrap', gap: 16 }}>
+      <div className="emi-page-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24, flexWrap: 'wrap', gap: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <div style={{
             width: 44, height: 44, borderRadius: 12,
@@ -876,7 +877,7 @@ const VehicleOnEmi = () => {
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+        <div className="emi-page-actions" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
           <button
             className="btn btn-outline"
             onClick={() => navigate('/report')}
@@ -908,7 +909,7 @@ const VehicleOnEmi = () => {
       </div>
 
       {/* Top Stat Cards Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 16, marginBottom: 28 }}>
+      <div className="emi-summary" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 16, marginBottom: 28 }}>
         <StatCard
           icon={Clock}
           label="Active EMIs Running"
@@ -949,7 +950,7 @@ const VehicleOnEmi = () => {
       {/* Main Section Card */}
       <div className="section-card" style={{ padding: 0 }}>
         {/* Filter Navigation Tabs */}
-        <div style={{
+        <div className="emi-filter-tabs" style={{
           display: 'flex',
           borderBottom: '1px solid #e2e8f0',
           padding: '0 20px',
@@ -1000,7 +1001,7 @@ const VehicleOnEmi = () => {
         </div>
 
         {tab === 'active' && (
-          <div role="tablist" aria-label="Active EMI workflow" style={{ display: 'flex', gap: 8, padding: '14px 20px', borderBottom: '1px solid #e2e8f0' }}>
+          <div className="emi-workflow-tabs" role="tablist" aria-label="Active EMI workflow" style={{ display: 'flex', gap: 8, padding: '14px 20px', borderBottom: '1px solid #e2e8f0' }}>
             {[{ key: 'pending', label: 'Active Pending EMI' }, { key: 'completed', label: 'Sent to Payment' }].map(item => (
               <button key={item.key} type="button" role="tab" aria-selected={emiSubTab === item.key}
                 className={emiSubTab === item.key ? 'btn btn-primary btn-sm' : 'btn btn-outline btn-sm'}
@@ -1012,7 +1013,7 @@ const VehicleOnEmi = () => {
         )}
 
         {/* Toolbar: Search & Bank Filter */}
-        <div style={{
+        <div className="emi-toolbar" style={{
           padding: '16px 20px',
           display: 'flex',
           alignItems: 'center',
@@ -1021,7 +1022,7 @@ const VehicleOnEmi = () => {
           flexWrap: 'wrap',
           borderBottom: '1px solid #f1f5f9'
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 260 }}>
+          <div className="emi-search-filters" style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 260 }}>
             <div style={{ position: 'relative', flex: 1, maxWidth: 380 }}>
               <Search size={15} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
               <input
@@ -1044,7 +1045,7 @@ const VehicleOnEmi = () => {
             </div>
 
             {uniqueBanks.length > 0 && (
-              <select
+              <Select
                 className="form-select"
                 value={bankFilter}
                 onChange={e => { setBankFilter(e.target.value); setPage(1); }}
@@ -1054,7 +1055,7 @@ const VehicleOnEmi = () => {
                 {uniqueBanks.map(b => (
                   <option key={b} value={b}>{b}</option>
                 ))}
-              </select>
+              </Select>
             )}
           </div>
 
