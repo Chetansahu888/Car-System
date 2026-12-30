@@ -1492,7 +1492,7 @@ export const syncAllFromSheets = async (silent = false, waitForFresh = false) =>
       const paymentSheet = getSheetDataFromRemote(remoteData, ['Payment', 'Payments']);
       if (paymentSheet && Array.isArray(paymentSheet.data)) {
         const sheetPaymentKeys = new Set(paymentSheet.data.map(mapSheetRowToPayment).filter(Boolean).map(paymentKey));
-        const payments = load(KEYS.PAYMENTS).filter(p => !isChallanPayment(p) || p._pendingSheetWrite || sheetPaymentKeys.has(paymentKey(p)));
+        const payments = load(KEYS.PAYMENTS).filter(p => !(isChallanPayment(p) || isEmiPayment(p)) || p._pendingSheetWrite || sheetPaymentKeys.has(paymentKey(p)));
         const mergedRows = mergeSheetPayments(payments, paymentSheet.data).map(p => {
           if (p._pendingSheetWrite && sheetPaymentKeys.has(paymentKey(p))) {
             const clean = { ...p };
@@ -3117,7 +3117,7 @@ export const completeEmiForPayment = async (vehicleId) => {
     await sendEmiInstallmentSubmitted(open, car);
     return open;
   }
-  const record = createEmiPayment(car, createTimestamp());
+  const record = { ...createEmiPayment(car, createTimestamp()), _pendingSheetWrite: true };
   const existing = payments.find(p => p.id === record.id);
   if (existing) return existing;
   payments.push(record);
