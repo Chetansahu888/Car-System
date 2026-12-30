@@ -171,27 +171,11 @@ export const parseInsurancePdf = async (fileData, filename, mimeType = 'applicat
     token = typeof localStorage !== 'undefined' ? (localStorage.getItem('cms_session_token') || '') : '';
   } catch (e) {}
 
-  const timeoutMs = Number(options.timeoutMs) || 45000;
-  const controller = new AbortController();
-  let timedOut = false;
-  const timeoutId = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
-  const onExternalAbort = () => controller.abort();
-  if (options.signal) {
-    if (options.signal.aborted) {
-      clearTimeout(timeoutId);
-      return { status: 'cancelled', message: 'Auto-fill cancelled.' };
-    }
-    options.signal.addEventListener('abort', onExternalAbort, { once: true });
-  }
-
   try {
     const res = await fetch(url, {
       method: 'POST',
       redirect: 'follow',
-      signal: controller.signal,
+      signal: options.signal,
       body: JSON.stringify({
         action: 'parse_insurance_pdf',
         token,
@@ -203,20 +187,10 @@ export const parseInsurancePdf = async (fileData, filename, mimeType = 'applicat
     const text = await res.text();
     return JSON.parse(text);
   } catch (err) {
-    if (err?.name === 'AbortError' || controller.signal.aborted) {
-      if (timedOut) {
-        return {
-          status: 'error',
-          code: 'TIMEOUT',
-          message: `AI server took too long (${Math.round(timeoutMs / 1000)}s timeout — temporary high demand). Please try again shortly or fill manually.`,
-        };
-      }
+    if (err?.name === 'AbortError' || options.signal?.aborted) {
       return { status: 'cancelled', message: 'Auto-fill cancelled.' };
     }
     return { status: 'error', message: err.message || 'Network error while contacting PDF Parser.' };
-  } finally {
-    clearTimeout(timeoutId);
-    if (options.signal) options.signal.removeEventListener('abort', onExternalAbort);
   }
 };
 

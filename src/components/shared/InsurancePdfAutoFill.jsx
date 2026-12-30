@@ -125,7 +125,6 @@ export default function InsurancePdfAutoFill({
       setParseStatus('Reading policy...');
       const res = await parseInsurancePdf(payloadDataUrl, file.name, file.type || 'application/pdf', {
         signal: controller.signal,
-        timeoutMs: 45000,
       });
       if (res?.status === 'cancelled') {
         toast('Auto-fill cancelled.');
