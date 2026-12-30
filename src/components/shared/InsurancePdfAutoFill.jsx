@@ -10,7 +10,7 @@ import {
   hasCustomPdfParserUrl,
   testPdfParserConnection,
 } from '../../api/googleSheetsClient';
-import { normalizeParsedPolicy, matchVehicleFromPolicy } from '../../utils/insuranceAutoFill';
+import { normalizeParsedPolicy, matchVehicleFromPolicy, applyParsedPolicyToForm, checkPolicyMath, trimPdfForParsing, bytesToDataUrl } from '../../utils/insuranceAutoFill';
 
 export default function InsurancePdfAutoFill({
   cars = [],
@@ -22,6 +22,8 @@ export default function InsurancePdfAutoFill({
 }) {
   const { isAdmin } = useAuth();
   const [parsingPdf, setParsingPdf] = useState(false);
+  const [parseStatus, setParseStatus] = useState('');
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [autoFillInfo, setAutoFillInfo] = useState(null);
   const [autoFillError, setAutoFillError] = useState('');
   const [showParserSettings, setShowParserSettings] = useState(false);
@@ -72,17 +74,43 @@ export default function InsurancePdfAutoFill({
     }
 
     setParsingPdf(true);
+    setParseStatus('Preparing policy...');
+    setElapsedSec(0);
     setAutoFillError('');
     setAutoFillInfo(null);
+    const started = Date.now();
+    const timer = setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - started) / 1000));
+    }, 500);
     try {
-      const dataUrl = await new Promise((resolve, reject) => {
+      const fullDataUrl = await new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result || ''));
         reader.onerror = () => reject(new Error('Could not read the selected file.'));
         reader.readAsDataURL(file);
       });
 
-      const res = await parseInsurancePdf(dataUrl, file.name, file.type || 'application/pdf');
+      // Speed optimization: send only pages 1–3 of multi-page PDFs to AI
+      // while attaching the FULL original PDF to the form for Drive upload.
+      let payloadDataUrl = fullDataUrl;
+      let pageNote = '';
+      if (file.type === 'application/pdf') {
+        try {
+          setParseStatus('Trimming pages 1–3...');
+          const buf = await file.arrayBuffer();
+          const trimmed = await trimPdfForParsing(buf, 3);
+          if (trimmed.trimmed) {
+            payloadDataUrl = bytesToDataUrl(trimmed.bytes, 'application/pdf');
+            pageNote = `Read pages 1–${trimmed.sentPages} of ${trimmed.totalPages} (full PDF attached)`;
+          }
+        } catch {
+          // Safe fallback: send original PDF if browser trimming fails.
+          payloadDataUrl = fullDataUrl;
+        }
+      }
+
+      setParseStatus('Reading policy...');
+      const res = await parseInsurancePdf(payloadDataUrl, file.name, file.type || 'application/pdf');
       if (res?.status !== 'success' || !res?.data) {
         const msg = res?.message || 'Could not auto-fill from this PDF. Please enter manually.';
         setAutoFillError(msg);
@@ -90,12 +118,14 @@ export default function InsurancePdfAutoFill({
         return;
       }
 
+      const totalSec = ((Date.now() - started) / 1000).toFixed(1);
       const normalized = normalizeParsedPolicy(res.data);
+      const mathCheck = checkPolicyMath(applyParsedPolicyToForm({}, res.data));
       const matchedCar = autoMatchVehicle
         ? matchVehicleFromPolicy(cars, normalized)
         : (selectedVehicle || null);
       const fileObj = {
-        url: dataUrl,
+        url: fullDataUrl,
         name: file.name,
         type: file.type || 'application/pdf',
         size: file.size,
@@ -113,23 +143,32 @@ export default function InsurancePdfAutoFill({
       setAutoFillInfo({
         filename: file.name,
         model: res.model || 'Gemini Flash',
+        durationSec: totalSec,
+        pageNote,
+        mathWarning: mathCheck.ok ? '' : mathCheck.message,
         matchedCar: matchedCar ? `${matchedCar.vehicleId} · ${matchedCar.registrationNo || matchedCar.carName}` : '',
         registrationNo: normalized.registrationNo,
         company: normalized.nameOfCompany,
         notes: normalized.notes,
       });
 
-      toast.success(
-        autoMatchVehicle && matchedCar
-          ? `Auto-filled from PDF & matched ${matchedCar.vehicleId}! Please verify before saving.`
-          : 'Auto-filled from PDF! Please verify details before saving.'
-      );
+      if (!mathCheck.ok) {
+        toast.error('Auto-filled, but premium breakdown needs a quick check!');
+      } else {
+        toast.success(
+          autoMatchVehicle && matchedCar
+            ? `Auto-filled in ${totalSec}s & matched ${matchedCar.vehicleId}! Please verify.`
+            : `Auto-filled in ${totalSec}s! Please verify details.`
+        );
+      }
     } catch (err) {
       const msg = err?.message || 'Failed to read policy PDF.';
       setAutoFillError(msg);
       toast.error(msg);
     } finally {
+      clearInterval(timer);
       setParsingPdf(false);
+      setParseStatus('');
     }
   };
 
@@ -191,7 +230,7 @@ export default function InsurancePdfAutoFill({
             {parsingPdf ? (
               <>
                 <RefreshCw size={14} className="animate-spin" />
-                <span>Reading PDF...</span>
+                <span>{parseStatus || 'Reading PDF...'}{elapsedSec > 0 ? ` (${elapsedSec}s)` : ''}</span>
               </>
             ) : (
               <>
@@ -265,7 +304,12 @@ export default function InsurancePdfAutoFill({
         }}>
           <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
             <CheckCircle size={14} color="#15803d" />
-            <span>Auto-filled from {autoFillInfo.filename} ({autoFillInfo.model}) — PDF attached below</span>
+            <span>
+              Auto-filled from {autoFillInfo.filename} ({autoFillInfo.model})
+              {autoFillInfo.durationSec ? ` in ${autoFillInfo.durationSec}s` : ''}
+              {' — '}
+              {autoFillInfo.pageNote || 'PDF attached below'}
+            </span>
           </div>
           <div style={{ color: '#334155' }}>
             {autoFillInfo.matchedCar ? (
@@ -278,6 +322,20 @@ export default function InsurancePdfAutoFill({
           {autoFillInfo.notes && (
             <div style={{ color: '#475569', fontSize: 12 }}>
               <strong>Note:</strong> {autoFillInfo.notes}
+            </div>
+          )}
+          {autoFillInfo.mathWarning && (
+            <div style={{
+              marginTop: 4,
+              padding: '8px 10px',
+              borderRadius: 7,
+              background: '#fffbeb',
+              border: '1px solid #fcd34d',
+              color: '#92400e',
+              fontSize: 12,
+              fontWeight: 600,
+            }}>
+              ⚠️ {autoFillInfo.mathWarning}
             </div>
           )}
         </div>

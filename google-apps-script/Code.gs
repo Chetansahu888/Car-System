@@ -2783,7 +2783,12 @@ function handleParseInsurancePdf(ss, token, fileData, mimeType, filename) {
       message: 'GEMINI_API_KEY is not configured in Apps Script Project Settings -> Script Properties.'
     };
   }
-  const model = String(props.getProperty('GEMINI_MODEL') || 'gemini-3.8-flash').trim();
+  const preferredModel = String(props.getProperty('GEMINI_MODEL') || '').trim();
+  const candidateModels = [];
+  if (preferredModel) candidateModels.push(preferredModel);
+  ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'].forEach(m => {
+    if (candidateModels.indexOf(m) < 0) candidateModels.push(m);
+  });
 
   let cleanBase64 = fileData.trim();
   let detectedMime = String(mimeType || 'application/pdf').trim().toLowerCase();
@@ -2814,6 +2819,7 @@ function handleParseInsurancePdf(ss, token, fileData, mimeType, filename) {
     '- paPremium: Compulsory PA Cover for Owner-Driver (CPA) premium only.',
     '- taxAmount: Total GST (IGST or CGST+SGST).',
     '- totalPremiumAmount: Final payable Total Amount printed on policy (including GST & stamp duty rounding).',
+    '- CRITICAL CHECK: (basicPremium + addOnPremium - premiumOfNcb + thirdPartyPremium + paPremium + taxAmount) MUST equal totalPremiumAmount (within ₹5 rounding). Double-check before returning JSON.',
     '- Dates MUST be YYYY-MM-DD format.',
     '- If Package/Bundled 1-year policy has one Period of Insurance, set policyStartDate, odStartDate, tpStartDate, paStartDate (if PA opted) to start date and matching end dates, with tenure "1".',
     '- If New car bundled policy has 1-year OD and 3-year TP, set odTenure "1" and tpTenure "3" with respective dates.',
@@ -2835,35 +2841,89 @@ function handleParseInsurancePdf(ss, token, fileData, mimeType, filename) {
     '}'
   ].join('\n');
 
-  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
-  const payload = {
-    contents: [{
-      parts: [
-        { text: prompt },
-        { inline_data: { mime_type: detectedMime, data: cleanBase64 } }
-      ]
-    }],
-    generationConfig: {
+  const buildPayload = (useLowThinking) => {
+    const generationConfig = {
       temperature: 0,
       responseMimeType: 'application/json'
+    };
+    if (useLowThinking) {
+      generationConfig.thinkingConfig = {
+        thinkingLevel: 'low',
+        includeThoughts: false
+      };
     }
+    return {
+      contents: [{
+        parts: [
+          { text: prompt },
+          { inline_data: { mime_type: detectedMime, data: cleanBase64 } }
+        ]
+      }],
+      generationConfig
+    };
   };
 
-  let res;
-  try {
-    res = UrlFetchApp.fetch(endpoint, {
-      method: 'post',
-      contentType: 'application/json',
-      headers: { 'x-goog-api-key': apiKey },
-      payload: JSON.stringify(payload),
-      muteHttpExceptions: true
-    });
-  } catch (err) {
-    return { status: 'error', message: 'Failed to contact Gemini API: ' + (err.message || err) };
+  let res = null;
+  let model = candidateModels[0];
+  let lastCode = 0;
+  let lastBody = '';
+  const attemptErrors = [];
+  for (let i = 0; i < candidateModels.length; i++) {
+    model = candidateModels[i];
+    const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
+    const tryLowThinking = model.indexOf('3.8') >= 0 || model.indexOf('3.6') >= 0;
+    try {
+      res = UrlFetchApp.fetch(endpoint, {
+        method: 'post',
+        contentType: 'application/json',
+        headers: { 'x-goog-api-key': apiKey },
+        payload: JSON.stringify(buildPayload(tryLowThinking)),
+        muteHttpExceptions: true
+      });
+      if (tryLowThinking && res.getResponseCode() === 400 && String(res.getContentText() || '').toLowerCase().indexOf('thinking') >= 0) {
+        res = UrlFetchApp.fetch(endpoint, {
+          method: 'post',
+          contentType: 'application/json',
+          headers: { 'x-goog-api-key': apiKey },
+          payload: JSON.stringify(buildPayload(false)),
+          muteHttpExceptions: true
+        });
+      }
+      if (i === 0 && res.getResponseCode() === 503 && typeof Utilities !== 'undefined' && Utilities.sleep) {
+        Utilities.sleep(1200);
+        res = UrlFetchApp.fetch(endpoint, {
+          method: 'post',
+          contentType: 'application/json',
+          headers: { 'x-goog-api-key': apiKey },
+          payload: JSON.stringify(buildPayload(tryLowThinking)),
+          muteHttpExceptions: true
+        });
+      }
+    } catch (err) {
+      lastCode = 0;
+      lastBody = String(err.message || err);
+      attemptErrors.push(model + ': ' + lastBody);
+      continue;
+    }
+    lastCode = res.getResponseCode();
+    lastBody = res.getContentText() || '';
+    if (lastCode >= 200 && lastCode < 300) break;
+    let shortMsg = lastBody.slice(0, 140);
+    try {
+      const parsedErr = JSON.parse(lastBody);
+      if (parsedErr && parsedErr.error && parsedErr.error.message) shortMsg = parsedErr.error.message;
+    } catch (e) {}
+    attemptErrors.push(model + ' (' + lastCode + '): ' + shortMsg);
+    if ([429, 404, 500, 503].indexOf(lastCode) >= 0 && i < candidateModels.length - 1) continue;
+    break;
   }
 
-  const code = res.getResponseCode();
-  const bodyText = res.getContentText() || '';
+  if (!res) {
+    return { status: 'error', message: 'Failed to contact Gemini API: ' + attemptErrors.join(' | ') };
+  }
+
+  const code = lastCode;
+  const bodyText = lastBody;
   if (code === 429) {
     return {
       status: 'error',
@@ -2872,12 +2932,7 @@ function handleParseInsurancePdf(ss, token, fileData, mimeType, filename) {
     };
   }
   if (code < 200 || code >= 300) {
-    let detail = bodyText.slice(0, 240);
-    try {
-      const errJson = JSON.parse(bodyText);
-      if (errJson && errJson.error && errJson.error.message) detail = errJson.error.message;
-    } catch (e) {}
-    return { status: 'error', message: 'Gemini API error (' + code + '): ' + detail };
+    return { status: 'error', message: 'All Gemini models failed — ' + attemptErrors.join(' | ') };
   }
 
   let parsedEnvelope;

@@ -7,6 +7,9 @@ import {
   matchVehicleFromPolicy,
   normalizeParsedPolicy,
   applyParsedPolicyToForm,
+  checkPolicyMath,
+  trimPdfForParsing,
+  bytesToDataUrl,
 } from '../src/utils/insuranceAutoFill.js';
 
 test('normalizes and matches Oriental Insurance PDF values & vehicle cleanly', () => {
@@ -78,6 +81,15 @@ test('normalizes and matches Oriental Insurance PDF values & vehicle cleanly', (
   const net = Number(form.basicPremium) + Number(form.addOnPremium) - Number(form.premiumOfNcb) + Number(form.thirdPartyPremium) + Number(form.paPremium);
   assert.equal(Math.round(net), 52155);
   assert.equal(Math.round(net) + Number(form.taxAmount), 61543);
+  assert.equal(checkPolicyMath(form).ok, true);
+
+  // Verify wrong mental math from lite model (15319 + 48197) gets flagged!
+  const wrongMath = checkPolicyMath({ ...form, basicPremium: '15319', addOnPremium: '48197' });
+  assert.equal(wrongMath.ok, false);
+  assert.ok(wrongMath.message.includes('Breakdown mismatch'));
+
+  // Positive NCB auto-sets policyInclusiveOfNcb to Yes
+  assert.equal(normalizeParsedPolicy({ premiumOfNcb: 2940.2, policyInclusiveOfNcb: 'No' }).policyInclusiveOfNcb, 'Yes');
 });
 
 test('untaken covers clear dates and missing values stay safe', () => {
@@ -197,4 +209,64 @@ test('standalone PdfParser.gs pings safely, verifies session via main script, an
   assert.equal(ok.status, 'success');
   assert.equal(ok.data.totalPremiumAmount, 61543);
   assert.equal(calls.at(-1).opts.headers['x-goog-api-key'], 'standalone-key');
+});
+
+test('trimPdfForParsing sends only first 3 pages and PdfParser.gs falls back on 503 with token cache', async () => {
+  const { PDFDocument } = await import('pdf-lib');
+  const doc = await PDFDocument.create();
+  for (let i = 0; i < 6; i++) doc.addPage([200, 200]);
+  const fullBytes = await doc.save();
+  const trimmed = await trimPdfForParsing(fullBytes.buffer, 3);
+  assert.equal(trimmed.trimmed, true);
+  assert.equal(trimmed.totalPages, 6);
+  assert.equal(trimmed.sentPages, 3);
+  const outDoc = await PDFDocument.load(trimmed.bytes);
+  assert.equal(outDoc.getPageCount(), 3);
+  assert.ok(bytesToDataUrl(trimmed.bytes).startsWith('data:application/pdf;base64,'));
+
+  const props = new Map([['GEMINI_API_KEY', 'fast-key']]);
+  const cacheMap = new Map();
+  let sessionCalls = 0;
+  const geminiUrls = [];
+  let lastGeminiBody = null;
+  const ctx = vm.createContext({
+    console,
+    Date,
+    CacheService: {
+      getScriptCache: () => ({
+        get: k => cacheMap.get(k) ?? null,
+        put: (k, v) => cacheMap.set(k, v),
+      }),
+    },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => props.get(k) ?? null }) },
+    UrlFetchApp: {
+      fetch: (url, opts) => {
+        if (String(url).includes('generativelanguage.googleapis.com')) {
+          geminiUrls.push(String(url));
+          lastGeminiBody = JSON.parse(opts.payload);
+          if (String(url).includes('gemini-3.8-flash')) {
+            return { getResponseCode: () => 503, getContentText: () => '{"error":{"message":"High demand"}}' };
+          }
+          return {
+            getResponseCode: () => 200,
+            getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"totalPremiumAmount":100}' }] } }] }),
+          };
+        }
+        sessionCalls++;
+        return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ status: 'success', user: { email: 'a@b.c' } }) };
+      },
+    },
+  });
+  vm.runInContext(fs.readFileSync('google-apps-script/PdfParser.gs', 'utf8'), ctx);
+  const r1 = ctx.handleStandaloneParseInsurancePdf('tok-123', 'data:application/pdf;base64,JVBERi0=', 'application/pdf', 'a.pdf');
+  const r2 = ctx.handleStandaloneParseInsurancePdf('tok-123', 'data:application/pdf;base64,JVBERi0=', 'application/pdf', 'b.pdf');
+  assert.equal(r1.status, 'success');
+  assert.equal(r1.model, 'gemini-3.6-flash');
+  assert.equal(r2.status, 'success');
+  assert.equal(sessionCalls, 1, 'second upload must reuse cached session token');
+  assert.equal(lastGeminiBody.generationConfig.thinkingConfig.thinkingLevel, 'low');
+  assert.equal(lastGeminiBody.generationConfig.thinkingConfig.includeThoughts, false);
+  assert.ok(geminiUrls[0].includes('gemini-3.8-flash'));
+  assert.ok(geminiUrls[1].includes('gemini-3.6-flash'));
+  assert.equal(typeof r1.durationMs, 'number');
 });

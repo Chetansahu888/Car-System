@@ -50,10 +50,25 @@ function doPost(e) {
   return jsonOut(handleStandaloneParseInsurancePdf(body.token, body.fileData, body.mimeType, body.filename));
 }
 
+function getTokenCacheKey(token) {
+  if (typeof Utilities !== 'undefined' && Utilities.computeDigest) {
+    var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token);
+    var hex = digest.map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join('');
+    return 'tok_' + hex.slice(0, 32);
+  }
+  return 'tok_' + String(token).slice(-32);
+}
+
 function verifyCarSystemSession(token, props) {
   var cleanToken = String(token || '').trim();
   if (!cleanToken) {
     return { ok: false, message: 'Please sign in again before using PDF Auto-Fill.' };
+  }
+  // Cache verified tokens for 5 min to save 1.5–4s round-trip per PDF upload.
+  var cache = (typeof CacheService !== 'undefined' && CacheService.getScriptCache) ? CacheService.getScriptCache() : null;
+  var cacheKey = getTokenCacheKey(cleanToken);
+  if (cache && cache.get(cacheKey) === '1') {
+    return { ok: true, cached: true };
   }
   var mainUrl = String(props.getProperty('MAIN_SCRIPT_URL') || DEFAULT_MAIN_SCRIPT_URL).trim();
   if (!mainUrl) {
@@ -74,6 +89,7 @@ function verifyCarSystemSession(token, props) {
   try {
     var json = JSON.parse(res.getContentText() || '{}');
     if (json && json.status === 'success' && json.user) {
+      if (cache) cache.put(cacheKey, '1', 300);
       return { ok: true, user: json.user };
     }
     return { ok: false, message: (json && json.message) || 'Please sign in again before using PDF Auto-Fill.' };
@@ -83,6 +99,7 @@ function verifyCarSystemSession(token, props) {
 }
 
 function handleStandaloneParseInsurancePdf(token, fileData, mimeType, filename) {
+  var startedAt = Date.now();
   var props = PropertiesService.getScriptProperties();
 
   // Verify the caller holds a live session token on the main Car System backend.
@@ -103,7 +120,12 @@ function handleStandaloneParseInsurancePdf(token, fileData, mimeType, filename) 
       message: 'GEMINI_API_KEY is not configured in this PDF Parser Apps Script -> Project Settings -> Script Properties.'
     };
   }
-  var model = String(props.getProperty('GEMINI_MODEL') || 'gemini-3.8-flash').trim();
+  var preferredModel = String(props.getProperty('GEMINI_MODEL') || '').trim();
+  var candidateModels = [];
+  if (preferredModel) candidateModels.push(preferredModel);
+  ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'].forEach(function (m) {
+    if (candidateModels.indexOf(m) < 0) candidateModels.push(m);
+  });
 
   var cleanBase64 = fileData.trim();
   var detectedMime = String(mimeType || 'application/pdf').trim().toLowerCase();
@@ -133,6 +155,7 @@ function handleStandaloneParseInsurancePdf(token, fileData, mimeType, filename) 
     '- paPremium: Compulsory PA Cover for Owner-Driver (CPA) premium only.',
     '- taxAmount: Total GST (IGST or CGST+SGST).',
     '- totalPremiumAmount: Final payable Total Amount printed on policy (including GST & stamp duty rounding).',
+    '- CRITICAL CHECK: (basicPremium + addOnPremium - premiumOfNcb + thirdPartyPremium + paPremium + taxAmount) MUST equal totalPremiumAmount (within ₹5 rounding). Double-check before returning JSON.',
     '- Dates MUST be YYYY-MM-DD format.',
     '- If Package/Bundled 1-year policy has one Period of Insurance, set policyStartDate, odStartDate, tpStartDate, paStartDate (if PA opted) to start date and matching end dates, with tenure "1".',
     '- If New car bundled policy has 1-year OD and 3-year TP, set odTenure "1" and tpTenure "3" with respective dates.',
@@ -154,35 +177,87 @@ function handleStandaloneParseInsurancePdf(token, fileData, mimeType, filename) 
     '}'
   ].join('\n');
 
-  var endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
-  var payload = {
-    contents: [{
-      parts: [
-        { text: prompt },
-        { inline_data: { mime_type: detectedMime, data: cleanBase64 } }
-      ]
-    }],
-    generationConfig: {
+  var buildPayload = function (useLowThinking) {
+    var generationConfig = {
       temperature: 0,
       responseMimeType: 'application/json'
+    };
+    if (useLowThinking) {
+      generationConfig.thinkingConfig = {
+        thinkingLevel: 'low',
+        includeThoughts: false
+      };
     }
+    return {
+      contents: [{
+        parts: [
+          { text: prompt },
+          { inline_data: { mime_type: detectedMime, data: cleanBase64 } }
+        ]
+      }],
+      generationConfig: generationConfig
+    };
   };
 
-  var res;
-  try {
-    res = UrlFetchApp.fetch(endpoint, {
+  var callGemini = function (modelName, useLowThinking) {
+    var endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(modelName) + ':generateContent';
+    return UrlFetchApp.fetch(endpoint, {
       method: 'post',
       contentType: 'application/json',
       headers: { 'x-goog-api-key': apiKey },
-      payload: JSON.stringify(payload),
+      payload: JSON.stringify(buildPayload(useLowThinking)),
       muteHttpExceptions: true
     });
-  } catch (err) {
-    return { status: 'error', message: 'Failed to contact Gemini API: ' + (err.message || err) };
+  };
+
+  var res = null;
+  var model = candidateModels[0];
+  var lastCode = 0;
+  var lastBody = '';
+  var attemptErrors = [];
+  for (var i = 0; i < candidateModels.length; i++) {
+    model = candidateModels[i];
+    var tryLowThinking = model.indexOf('3.8') >= 0 || model.indexOf('3.6') >= 0;
+    try {
+      res = callGemini(model, tryLowThinking);
+      if (tryLowThinking && res.getResponseCode() === 400 && String(res.getContentText() || '').toLowerCase().indexOf('thinking') >= 0) {
+        res = callGemini(model, false);
+      }
+      // Retry once after a short backoff on transient 503 high-demand spike on primary model.
+      if (i === 0 && res.getResponseCode() === 503 && typeof Utilities !== 'undefined' && Utilities.sleep) {
+        Utilities.sleep(1200);
+        res = callGemini(model, tryLowThinking);
+      }
+    } catch (err) {
+      lastCode = 0;
+      lastBody = String(err.message || err);
+      attemptErrors.push(model + ': ' + lastBody);
+      continue;
+    }
+    lastCode = res.getResponseCode();
+    lastBody = res.getContentText() || '';
+    if (lastCode >= 200 && lastCode < 300) {
+      break;
+    }
+    var shortMsg = lastBody.slice(0, 140);
+    try {
+      var parsedErr = JSON.parse(lastBody);
+      if (parsedErr && parsedErr.error && parsedErr.error.message) shortMsg = parsedErr.error.message;
+    } catch (e) {}
+    attemptErrors.push(model + ' (' + lastCode + '): ' + shortMsg);
+    // Automatically fall back to next active model on overload (503/500), quota (429), or unknown model (404).
+    if ([429, 404, 500, 503].indexOf(lastCode) >= 0 && i < candidateModels.length - 1) {
+      continue;
+    }
+    break;
   }
 
-  var code = res.getResponseCode();
-  var bodyText = res.getContentText() || '';
+  if (!res) {
+    return { status: 'error', message: 'Failed to contact Gemini API: ' + attemptErrors.join(' | ') };
+  }
+
+  var code = lastCode;
+  var bodyText = lastBody;
   if (code === 429) {
     return {
       status: 'error',
@@ -191,12 +266,7 @@ function handleStandaloneParseInsurancePdf(token, fileData, mimeType, filename) 
     };
   }
   if (code < 200 || code >= 300) {
-    var detail = bodyText.slice(0, 240);
-    try {
-      var errJson = JSON.parse(bodyText);
-      if (errJson && errJson.error && errJson.error.message) detail = errJson.error.message;
-    } catch (e) {}
-    return { status: 'error', message: 'Gemini API error (' + code + '): ' + detail };
+    return { status: 'error', message: 'All Gemini models failed — ' + attemptErrors.join(' | ') };
   }
 
   var parsedEnvelope;
@@ -221,6 +291,7 @@ function handleStandaloneParseInsurancePdf(token, fileData, mimeType, filename) 
     status: 'success',
     model: model,
     filename: filename || 'policy.pdf',
+    durationMs: Date.now() - startedAt,
     data: extracted
   };
 }

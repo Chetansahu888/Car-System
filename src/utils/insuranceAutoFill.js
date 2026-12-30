@@ -66,8 +66,9 @@ export const normalizeParsedPolicy = (raw = {}) => {
   const hasThirdParty = toYesNo(raw.hasThirdParty);
   const hasPaCover = toYesNo(raw.hasPaCover);
   const claimedLastYear = toYesNo(raw.claimedLastYear);
-  const policyInclusiveOfNcb = toYesNo(raw.policyInclusiveOfNcb);
   const cashlessPolicy = toYesNo(raw.cashlessPolicy);
+  const ncbAmtStr = toNumStr(raw.premiumOfNcb);
+  const policyInclusiveOfNcb = (Number(ncbAmtStr) > 0) ? 'Yes' : toYesNo(raw.policyInclusiveOfNcb);
 
   const normalized = {
     nameOfCompany: String(raw.nameOfCompany || '').trim(),
@@ -98,7 +99,7 @@ export const normalizeParsedPolicy = (raw = {}) => {
     basicPremium: toNumStr(raw.basicPremium),
     addOnPremium: toNumStr(raw.addOnPremium),
     thirdPartyPremium: toNumStr(raw.thirdPartyPremium),
-    premiumOfNcb: toNumStr(raw.premiumOfNcb),
+    premiumOfNcb: ncbAmtStr,
     taxAmount: toNumStr(raw.taxAmount),
     totalPremiumAmount: toNumStr(raw.totalPremiumAmount),
     claimedLastYear,
@@ -158,4 +159,60 @@ export const applyParsedPolicyToForm = (currentForm, rawParsed, matchedCar = nul
   }
 
   return next;
+};
+
+// Verify that extracted component premiums actually sum to the printed policy total.
+export const checkPolicyMath = (form = {}) => {
+  const num = v => {
+    const n = Number(String(v ?? '').replace(/[^0-9.-]/g, ''));
+    return Number.isFinite(n) ? n : 0;
+  };
+  const printedTotal = num(form.totalPremiumAmount || form.totalPremiumToBePaid);
+  if (!(printedTotal > 0)) return { ok: true, computedTotal: 0, printedTotal: 0, diff: 0, message: '' };
+
+  const od = form.hasOwnDamage !== 'No' ? num(form.basicPremium) : 0;
+  const addOn = form.hasOwnDamage !== 'No' ? num(form.addOnPremium) : 0;
+  const ncb = form.hasOwnDamage !== 'No' ? num(form.premiumOfNcb) : 0;
+  const tp = form.hasThirdParty !== 'No' ? num(form.thirdPartyPremium) : 0;
+  const pa = form.hasPaCover !== 'No' ? num(form.paPremium) : 0;
+  const gst = num(form.taxAmount);
+  const computedTotal = Math.round(Math.max(0, od + addOn - ncb) + tp + pa + gst);
+  const diff = Math.round(computedTotal - printedTotal);
+
+  if (Math.abs(diff) <= 5) {
+    return { ok: true, computedTotal, printedTotal, diff, message: '' };
+  }
+  return {
+    ok: false,
+    computedTotal,
+    printedTotal,
+    diff,
+    message: `Breakdown mismatch: OD + Add-On − NCB + TP + PA + GST = ₹${computedTotal.toLocaleString('en-IN')}, but Policy Total is ₹${Math.round(printedTotal).toLocaleString('en-IN')} (diff: ₹${Math.abs(diff).toLocaleString('en-IN')}). Please verify Basic OD & Add-On Premium from Page 2.`,
+  };
+};
+
+// Keep only the first N pages (schedule + premium breakdown) for faster AI extraction.
+// The full original PDF is still attached to the form for Drive storage.
+export const trimPdfForParsing = async (arrayBuffer, maxPages = 3) => {
+  const { PDFDocument } = await import('pdf-lib');
+  const srcDoc = await PDFDocument.load(arrayBuffer, { ignoreEncryption: true });
+  const totalPages = srcDoc.getPageCount();
+  if (totalPages <= maxPages) {
+    return { bytes: new Uint8Array(arrayBuffer), totalPages, sentPages: totalPages, trimmed: false };
+  }
+  const outDoc = await PDFDocument.create();
+  const indices = Array.from({ length: maxPages }, (_, i) => i);
+  const copied = await outDoc.copyPages(srcDoc, indices);
+  copied.forEach(page => outDoc.addPage(page));
+  const bytes = await outDoc.save();
+  return { bytes, totalPages, sentPages: maxPages, trimmed: true };
+};
+
+export const bytesToDataUrl = (bytes, mimeType = 'application/pdf') => {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+  }
+  return `data:${mimeType};base64,${btoa(binary)}`;
 };
