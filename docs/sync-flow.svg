@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 132" width="1100" height="132" role="img" aria-label="Animated Sync Data Flow">
+  <defs>
+    <style>
+      .s-wire { stroke-dashoffset: 30; animation: s-flow 1.8s linear infinite; }
+      .s-wire-rev { stroke-dashoffset: 0; animation: s-flow-rev 1.8s linear infinite; }
+      @keyframes s-flow { from { stroke-dashoffset: 30; } to { stroke-dashoffset: 0; } }
+      @keyframes s-flow-rev { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 30; } }
+    </style>
+  </defs>
+
+  <!-- Outer card (inline fill/stroke so no Markdown viewer turns it black!) -->
+  <rect x="1" y="1" width="1098" height="130" rx="16" fill="#ffffff" stroke="#dce8d9" stroke-width="2"/>
+
+  <!-- React SPA -->
+  <rect x="24" y="24" width="248" height="84" rx="14" fill="#f4f8f3" stroke="#86b98b" stroke-width="2"/>
+  <text x="148" y="59" text-anchor="middle" fill="#14532d" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700">React 19 Web App</text>
+  <text x="148" y="81" text-anchor="middle" fill="#4d6b52" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="500">Vite + localStorage + 30s Sync</text>
+
+  <!-- Connector 1 -->
+  <line class="s-wire" x1="272" y1="53" x2="394" y2="53" stroke="#16a34a" stroke-width="2.5" stroke-dasharray="8 7" fill="none">
+    <animate attributeName="stroke-dashoffset" from="30" to="0" dur="1.8s" repeatCount="indefinite"/>
+  </line>
+  <line class="s-wire-rev" x1="272" y1="79" x2="394" y2="79" stroke="#0d9488" stroke-width="2.5" stroke-dasharray="8 7" fill="none">
+    <animate attributeName="stroke-dashoffset" from="0" to="30" dur="1.8s" repeatCount="indefinite"/>
+  </line>
+  <circle cx="272" cy="53" r="5" fill="#16a34a">
+    <animate attributeName="cx" values="274;392" dur="2.4s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.15;0.85;1" dur="2.4s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="394" cy="79" r="5" fill="#0d9488">
+    <animate attributeName="cx" values="392;274" dur="2.4s" begin="1.2s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.15;0.85;1" dur="2.4s" begin="1.2s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- Apps Script -->
+  <rect x="394" y="24" width="298" height="84" rx="14" fill="#f4f8f3" stroke="#86b98b" stroke-width="2"/>
+  <text x="543" y="59" text-anchor="middle" fill="#14532d" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700">Google Apps Script API</text>
+  <text x="543" y="81" text-anchor="middle" fill="#4d6b52" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="500">Code.gs • Auth • LockService • Formulas</text>
+
+  <!-- Connector 2 -->
+  <line class="s-wire" x1="692" y1="53" x2="778" y2="53" stroke="#16a34a" stroke-width="2.5" stroke-dasharray="8 7" fill="none">
+    <animate attributeName="stroke-dashoffset" from="30" to="0" dur="1.8s" repeatCount="indefinite"/>
+  </line>
+  <line class="s-wire-rev" x1="692" y1="79" x2="778" y2="79" stroke="#0d9488" stroke-width="2.5" stroke-dasharray="8 7" fill="none">
+    <animate attributeName="stroke-dashoffset" from="0" to="30" dur="1.8s" repeatCount="indefinite"/>
+  </line>
+  <circle cx="692" cy="53" r="5" fill="#16a34a">
+    <animate attributeName="cx" values="694;776" dur="2.4s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.15;0.85;1" dur="2.4s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="778" cy="79" r="5" fill="#0d9488">
+    <animate attributeName="cx" values="776;694" dur="2.4s" begin="1.2s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.15;0.85;1" dur="2.4s" begin="1.2s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- Google Sheets + Drive -->
+  <rect x="778" y="24" width="298" height="84" rx="14" fill="#f4f8f3" stroke="#86b98b" stroke-width="2"/>
+  <text x="927" y="59" text-anchor="middle" fill="#14532d" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700">Google Sheets + Google Drive</text>
+  <text x="927" y="81" text-anchor="middle" fill="#4d6b52" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="500">10+ Structured Tabs • PDF/Image Links</text>
+</svg>
