@@ -1710,52 +1710,66 @@ function normalizePaymentData(data) {
 }
 
 function upsertPaymentRow(sheet, headerRowIndex, headers, data, keyField, keyValue) {
-  const rows = sheet.getDataRange().getValues();
-  const same = (a, b) => a !== undefined && a !== null && String(a).trim() !== '' && String(a).trim().toLowerCase() === String(b || '').trim().toLowerCase();
-  const references = ['id', 'paymentNo', 'Unique Number', 'repairNo'];
-  if (keyField && keyValue) references.unshift(keyField);
-  let matches = [];
-  for (const field of references) {
-    // A loan number alone cannot identify one of its monthly payments.
-    if (normalizeKey(field) === 'emino') continue;
-    const value = normalizeKey(field) === normalizeKey(keyField || '') ? keyValue : findValueByHeader(data, field);
-    if (value === undefined || value === null || value === '') continue;
-    if (normalizeKey(field) === 'uniquenumber' && /^EMI-\d+$/i.test(String(value))) continue;
-    const column = headers.findIndex(header => normalizeKey(header) === normalizeKey(field));
-    if (column < 0) continue;
-    matches = [];
-    for (let r = headerRowIndex; r < rows.length; r++) {
-      if (same(rows[r][column], value)) matches.push(r + 1);
+  const lock = (typeof LockService !== 'undefined' && LockService)
+    ? (LockService.getDocumentLock() || LockService.getScriptLock())
+    : null;
+  if (lock) lock.waitLock(10000);
+  try {
+    const rows = sheet.getDataRange().getValues();
+    const same = (a, b) => a !== undefined && a !== null && String(a).trim() !== '' && String(a).trim().toLowerCase() === String(b || '').trim().toLowerCase();
+    const references = ['id', 'paymentNo', 'Unique Number', 'repairNo'];
+    if (keyField && keyValue) references.unshift(keyField);
+    let matches = [];
+    const vehicleCol = headers.findIndex(header => normalizeKey(header) === 'vehicleid');
+    const vehicleVal = findValueByHeader(data, 'Vehicle Id') || findValueByHeader(data, 'vehicleId');
+    for (const field of references) {
+      // A loan number alone cannot identify one of its monthly payments.
+      if (normalizeKey(field) === 'emino') continue;
+      const value = normalizeKey(field) === normalizeKey(keyField || '') ? keyValue : findValueByHeader(data, field);
+      if (value === undefined || value === null || value === '') continue;
+      if (normalizeKey(field) === 'uniquenumber' && /^EMI-\d+$/i.test(String(value))) continue;
+      const column = headers.findIndex(header => normalizeKey(header) === normalizeKey(field));
+      if (column < 0) continue;
+      matches = [];
+      for (let r = headerRowIndex; r < rows.length; r++) {
+        if (same(rows[r][column], value)) matches.push(r + 1);
+      }
+      if (matches.length > 1 && normalizeKey(field) === 'uniquenumber' && vehicleCol >= 0 && vehicleVal) {
+        const narrowed = matches.filter(rowNum => same(rows[rowNum - 1][vehicleCol], vehicleVal));
+        if (narrowed.length) matches = narrowed;
+      }
+      if (matches.length) break;
     }
-    if (matches.length) break;
-  }
-  if (matches.length > 1) return { status: 'error', message: 'Multiple Payment rows match this reference; no records were changed.' };
-  const target = matches[0] || Math.max(headerRowIndex + 1, sheet.getLastRow() + 1);
-  if (target > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), target - sheet.getMaxRows());
-  const range = sheet.getRange(target, 1, 1, headers.length);
-  const formulas = range.getFormulas()[0];
-  const existing = rows[target - 1] || [];
-  const statusColumn = headers.findIndex(header => normalizeKey(header) === 'paymentstatus');
-  const alreadyPaid = statusColumn >= 0 && normalizePaymentStatus(existing[statusColumn]) === 'Payment Completed';
-  const payColumn = headers.findIndex(header => normalizeKey(header) === 'vehiclepaynumber');
-  if (payColumn >= 0 && !existing[payColumn] && !findValueByHeader(data, 'Vehicle Pay Number') && !formulas[payColumn]) {
-    let lastNumber = 0;
-    for (let r = headerRowIndex; r < rows.length; r++) {
-      const match = /^VPAY-(\d+)$/i.exec(String(rows[r][payColumn] || '').trim());
-      if (match) lastNumber = Math.max(lastNumber, Number(match[1]));
+    if (matches.length > 1) return { status: 'error', message: 'Multiple Payment rows match this reference; no records were changed.' };
+    const target = matches[0] || Math.max(headerRowIndex + 1, sheet.getLastRow() + 1);
+    if (target > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), target - sheet.getMaxRows());
+    const range = sheet.getRange(target, 1, 1, headers.length);
+    const formulas = range.getFormulas()[0];
+    const existing = rows[target - 1] || [];
+    const statusColumn = headers.findIndex(header => normalizeKey(header) === 'paymentstatus');
+    const alreadyPaid = statusColumn >= 0 && normalizePaymentStatus(existing[statusColumn]) === 'Payment Completed';
+    const payColumn = headers.findIndex(header => normalizeKey(header) === 'vehiclepaynumber');
+    if (payColumn >= 0 && !existing[payColumn] && !findValueByHeader(data, 'Vehicle Pay Number') && !formulas[payColumn]) {
+      let lastNumber = 0;
+      for (let r = headerRowIndex; r < rows.length; r++) {
+        const match = /^VPAY-(\d+)$/i.exec(String(rows[r][payColumn] || '').trim());
+        if (match) lastNumber = Math.max(lastNumber, Number(match[1]));
+      }
+      data['Vehicle Pay Number'] = 'VPAY-' + String(lastNumber + 1).padStart(4, '0');
     }
-    data['Vehicle Pay Number'] = 'VPAY-' + String(lastNumber + 1).padStart(4, '0');
+    headers.forEach((header, index) => {
+      const name = normalizeKey(header);
+      if (!header || formulas[index] || name.includes('planned') || name.includes('delay')) return;
+      const value = findValueByHeader(data, header);
+      if (value === undefined || value === null || value === '') return;
+      if (matches.length && ['id', 'vehiclepaynumber', 'timestamp', 'createdat'].includes(name) && existing[index]) return;
+      if (alreadyPaid && name === 'paymentstatus' && value !== 'Payment Completed') return;
+      sheet.getRange(target, index + 1).setValue(formatValueForSheet(value));
+    });
+    return { status: 'success', action: matches.length ? 'updated' : 'added', row: target };
+  } finally {
+    if (lock) lock.releaseLock();
   }
-  headers.forEach((header, index) => {
-    const name = normalizeKey(header);
-    if (!header || formulas[index] || name.includes('planned') || name.includes('delay')) return;
-    const value = findValueByHeader(data, header);
-    if (value === undefined || value === null || value === '') return;
-    if (matches.length && ['id', 'vehiclepaynumber', 'timestamp', 'createdat'].includes(name) && existing[index]) return;
-    if (alreadyPaid && name === 'paymentstatus' && value !== 'Payment Completed') return;
-    sheet.getRange(target, index + 1).setValue(formatValueForSheet(value));
-  });
-  return { status: 'success', action: matches.length ? 'updated' : 'added', row: target };
 }
 
 function ensurePaymentColumns(sheet, data) {

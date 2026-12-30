@@ -588,3 +588,61 @@ test('Challan save -> submit -> refresh -> external payment confirmation keeps o
   assert.equal(correctedPayment.paymentStatus, 'Payment Completed');
   assert.equal(correctedPayment.billAmount, '1500');
 });
+
+test('deleting Challan rows from Payment and Challan sheets stays deleted without re-POSTing to Payment', async () => {
+  const memory = new Map([['cms_seeded_v11', 'true']]);
+  const posts = [];
+  const stalePayment = createChallanPayment({ ...draft, challanNo: 'CH-0001', challanStatus: 'Completed' }, draft.timestamp);
+  memory.set('cms_challans', JSON.stringify([{ ...draft, challanNo: 'CH-0001', challanStatus: 'Completed' }]));
+  memory.set('cms_payments', JSON.stringify([stalePayment]));
+  let remote = { FMS: [], Challan: [], Payment: [] };
+  const context = vm.createContext({ console, URL, Date, setTimeout, clearTimeout,
+    localStorage: { getItem: key => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, String(value)), removeItem: key => memory.delete(key) },
+    fetch: async (_url, options = {}) => options.method === 'POST' ? (posts.push(JSON.parse(options.body)), {}) : { json: async () => ({ status: 'success', data: remote }) },
+  });
+  const cache = new Map();
+  const load = file => {
+    file = path.resolve(file);
+    if (!cache.has(file)) cache.set(file, new vm.SourceTextModule(fs.readFileSync(file, 'utf8'), { context, identifier: file, initializeImportMeta: meta => { meta.env = {}; } }));
+    return cache.get(file);
+  };
+  const module = load('src/store/dataStore.js');
+  await module.link(async (specifier, parent) => {
+    if (specifier.startsWith('.')) {
+      const target = path.resolve(path.dirname(parent.identifier), specifier);
+      return load(path.extname(target) ? target : `${target}.js`);
+    }
+    const actual = await import(specifier);
+    return new vm.SyntheticModule(Object.keys(actual), function () { for (const key of Object.keys(actual)) this.setExport(key, actual[key]); }, { context });
+  });
+  await module.evaluate();
+  const store = module.namespace;
+
+  await store.syncAllFromSheets();
+  assert.equal((await store.getChallans()).length, 0);
+  assert.equal((await store.getPayments()).length, 0);
+  assert.equal(posts.some(post => post.sheetName === 'Payment'), false);
+});
+
+test('upsertPaymentRow acquires and releases LockService and narrows duplicate Unique Number by Vehicle Id', () => {
+  const events = [];
+  const lock = { waitLock: () => events.push('lock'), releaseLock: () => events.push('release') };
+  const ctx = loadScript();
+  ctx.LockService = { getDocumentLock: () => lock, getScriptLock: () => lock };
+  const headers = ['Timestamp', 'Vehicle Pay Number', 'Unique Number', 'Vehicle Id', 'Bill Amount', 'Payment Status'];
+  const sheet = makeSheet(headers);
+  sheet.getRange(7, 1, 2, headers.length).setValues([
+    ['12/29/2026 10:00:00', 'VPAY-0001', 'CH-0001', 'CAR-0001', 1000, 'Payment Pending'],
+    ['12/29/2026 10:05:00', 'VPAY-0002', 'CH-0001', 'CAR-0002', 2000, 'Payment Pending'],
+  ]);
+  const res = ctx.upsertPaymentRow(sheet, 6, headers, ctx.normalizePaymentData({
+    'Unique Number': 'CH-0001',
+    'Vehicle Id': 'CAR-0002',
+    'Bill Amount': 2500,
+    'Payment Status': 'Payment Pending',
+  }), 'Unique Number', 'CH-0001');
+  assert.equal(res.status, 'success');
+  assert.equal(res.action, 'updated');
+  assert.equal(res.row, 8);
+  assert.deepEqual(events, ['lock', 'release']);
+});

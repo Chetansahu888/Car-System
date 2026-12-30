@@ -81,7 +81,9 @@ const paymentSheetRow = payment => {
   const numbers = assignVehiclePayNumbers([...payments, ...deliveries]);
   const number = payment.vehiclePayNo || numbers.get(vehiclePayKey(payment));
   localStorage.setItem(KEYS.PAYMENTS, JSON.stringify(payments.map(p => vehiclePayKey(p) === vehiclePayKey(payment) ? { ...p, vehiclePayNo: number } : p)));
-  return mapPaymentToSheet({ ...payment, vehiclePayNo: number }, load(KEYS.CARS));
+  const row = mapPaymentToSheet({ ...payment, vehiclePayNo: number }, load(KEYS.CARS));
+  delete row._pendingSheetWrite;
+  return row;
 };
 
 const save = (key, data) => {
@@ -1489,12 +1491,20 @@ export const syncAllFromSheets = async (silent = false, waitForFresh = false) =>
       // Payment rows include EMI entries, which do not originate in FMS.
       const paymentSheet = getSheetDataFromRemote(remoteData, ['Payment', 'Payments']);
       if (paymentSheet && Array.isArray(paymentSheet.data)) {
-        const payments = load(KEYS.PAYMENTS);
-        const mergedRows = mergeSheetPayments(payments, paymentSheet.data);
+        const sheetPaymentKeys = new Set(paymentSheet.data.map(mapSheetRowToPayment).filter(Boolean).map(paymentKey));
+        const payments = load(KEYS.PAYMENTS).filter(p => !isChallanPayment(p) || p._pendingSheetWrite || sheetPaymentKeys.has(paymentKey(p)));
+        const mergedRows = mergeSheetPayments(payments, paymentSheet.data).map(p => {
+          if (p._pendingSheetWrite && sheetPaymentKeys.has(paymentKey(p))) {
+            const clean = { ...p };
+            delete clean._pendingSheetWrite;
+            return clean;
+          }
+          return p;
+        });
         const payableDeliveries = load(KEYS.DELIVERIES).filter(d => d.deliveryStatus === 'Delivery Submitted' || d.deliveredAt || d.actualDate3);
         const numberMap = assignVehiclePayNumbers([...mergedRows, ...payableDeliveries]);
         const merged = mergedRows.map(payment => ({ ...payment, vehiclePayNo: numberMap.get(vehiclePayKey(payment)) || payment.vehiclePayNo || '' }));
-        if (JSON.stringify(payments) !== JSON.stringify(merged)) {
+        if (JSON.stringify(load(KEYS.PAYMENTS)) !== JSON.stringify(merged)) {
           localStorage.setItem(KEYS.PAYMENTS, JSON.stringify(merged));
           changed = true;
         }
@@ -1656,12 +1666,8 @@ export const syncAllFromSheets = async (silent = false, waitForFresh = false) =>
           await sendToSheet({ action: 'update', sheetName: ch._sheetName || 'Challan', keyField: ch._sheetKeyField || 'Challan No', keyValue: ch._sheetKeyField === 'Challan ID' ? ch.id : ch.challanNo, data: mapChallanToSheet(ch) });
         }
       }
-      if (paymentSheet && Array.isArray(paymentSheet.data)) {
-        const acknowledged = new Set(paymentSheet.data.map(mapSheetRowToPayment).filter(Boolean).map(paymentKey));
-        for (const payment of reconciledChallans.payments.filter(isChallanPayment)) {
-          if (!acknowledged.has(paymentKey(payment))) await sendToSheet({ action: 'update', sheetName: 'Payment', keyField: 'id', keyValue: payment.id, data: paymentSheetRow(payment) });
-        }
-      }
+      // Do not re-insert Challan rows deleted from the Payment sheet during background sync.
+      // New Challan payments are written once when submitChallanForPayment() is triggered.
 
       // 6. Fastags
       const fastagSheet = getSheetDataFromRemote(remoteData, ['Fastag', 'Fastag Details', 'Fastags', 'fastag']);
@@ -3298,7 +3304,7 @@ export const submitChallanForPayment = async id => {
   if (payments.some(p => isChallanPayment(p) && p.challanNo === challan.challanNo && p.vehicleId !== challan.vehicleId)) throw new Error('This challan number is already used by another vehicle.');
   let payment = payments.find(p => isChallanPayment(p) && p.challanNo === challan.challanNo && p.vehicleId === challan.vehicleId);
   if (!payment) {
-    payment = createChallanPayment(challan, createTimestamp());
+    payment = { ...createChallanPayment(challan, createTimestamp()), _pendingSheetWrite: true };
     payments.push(payment);
     save(KEYS.PAYMENTS, payments);
   }
