@@ -718,7 +718,7 @@ const VehicleOnEmi = () => {
   const [bankFilter, setBankFilter] = useState('all');
   const [page, setPage] = useState(1);
   const canManageEmi = canEdit;
-  const canEditPayment = canEdit && canEditPage(PAGE_KEYS.PAYMENT);
+  const canEditPayment = isAdmin;
   const [expandedLoans, setExpandedLoans] = useState({});
   const toggleLoan = key => setExpandedLoans(previous => ({ ...previous, [key]: !previous[key] }));
   const [editPayment, setEditPayment] = useState(null);

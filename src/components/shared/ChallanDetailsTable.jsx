@@ -50,8 +50,8 @@ const ChallanDetailsTable = ({ rows, showHistory, canEdit, isAdmin, sendingChall
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap', width: 'max-content' }}>
               {canEdit && !submitted && <button type="button" className="btn btn-primary btn-sm" disabled={Boolean(sendingChallan)} onClick={() => onSubmit(ch)}>{sendingChallan === ch.id ? 'Submitting...' : 'Submit to Payment'}</button>}
               {submitted && <button type="button" className="btn btn-primary btn-sm" onClick={() => onPayment(ch)}>Open Payment</button>}
-              {((canEdit && !submitted) || isAdmin) && <button type="button" className="btn btn-outline btn-sm" title="Edit challan" aria-label={`Edit challan ${ch.challanNo}`} style={{ width: 30, height: 30, padding: 0, flexShrink: 0 }} onClick={() => onEdit(ch, ch.vehicle)}><Pencil size={14} /></button>}
-              {canEdit && !submitted && <button type="button" className="btn btn-outline btn-sm" title="Delete challan" aria-label={`Delete challan ${ch.challanNo}`} style={{ width: 30, height: 30, padding: 0, flexShrink: 0, color: '#dc2626', borderColor: '#fecaca' }} onClick={() => onDelete(ch.id)}><Trash2 size={14} /></button>}
+              {isAdmin && <button type="button" className="btn btn-outline btn-sm" title="Edit challan" aria-label={`Edit challan ${ch.challanNo}`} style={{ width: 30, height: 30, padding: 0, flexShrink: 0 }} onClick={() => onEdit(ch, ch.vehicle)}><Pencil size={14} /></button>}
+              {isAdmin && !submitted && <button type="button" className="btn btn-outline btn-sm" title="Delete challan" aria-label={`Delete challan ${ch.challanNo}`} style={{ width: 30, height: 30, padding: 0, flexShrink: 0, color: '#dc2626', borderColor: '#fecaca' }} onClick={() => onDelete(ch.id)}><Trash2 size={14} /></button>}
             </div>
           </td>
         </tr>

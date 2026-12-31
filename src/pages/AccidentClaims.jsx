@@ -1338,6 +1338,7 @@ const AccidentClaims = ({ defaultStage }) => {
   };
 
   const handleDelete = async () => {
+    if (!isAdmin) { toast.error('Only Admin can delete records.'); return; }
     setDeleting(true);
     try {
       await deleteClaim(deleteDialog.claimNo);
@@ -1855,7 +1856,7 @@ const AccidentClaims = ({ defaultStage }) => {
                   {isAdmin && (
                     <button className="btn btn-ghost btn-xs" title="Edit Claim" onClick={() => { setSelected(claim); setModal('edit'); }}><Edit2 size={15} /></button>
                   )}
-                  {canEdit && (activeStage === 'settlement' || activeStage === 'all' || activeStage === 'received') && (
+                  {isAdmin && (activeStage === 'settlement' || activeStage === 'all' || activeStage === 'received') && (
                     <button className="btn btn-ghost btn-xs" title="Delete Claim" style={{ color: '#ef4444' }} onClick={() => setDeleteDialog(claim)}><Trash2 size={15} /></button>
                   )}
                 </div>

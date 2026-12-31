@@ -178,8 +178,9 @@ const Challans = () => {
     setFormModalCar(targetCar);
   };
 
-  // Open edit for an existing challan
+  // Open edit for an existing challan (Admin only)
   const handleEditChallan = (challan, car) => {
+    if (!isAdmin) { toast.error('Only Admin can edit challan records.'); return; }
     setEditChallan(challan);
     setFormModalCar(car);
     const isStandardReason = COMMON_CHALLAN_REASONS.includes(challan.reasonOfChallan);
@@ -315,8 +316,9 @@ const Challans = () => {
   };
   const openChallanPayment = challan => navigate(`/payment?tab=${challan.paymentStatus === 'Paid' ? 'history' : 'pending'}&search=${encodeURIComponent(challan.challanNo)}`);
 
-  // Delete challan
+  // Delete challan (Admin only)
   const handleDeleteChallan = async (challanId) => {
+    if (!isAdmin) { toast.error('Only Admin can delete challan records.'); return; }
     if (!window.confirm('Are you sure you want to delete this Challan record?')) return;
     try {
       await deleteChallan(challanId);

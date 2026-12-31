@@ -293,6 +293,7 @@ const CarRepair = () => {
   const paged = filtered.slice((page - 1) * ITEMS_PER_PAGE, page * ITEMS_PER_PAGE);
 
   const handleDelete = async () => {
+    if (!isAdmin) { toast.error('Only Admin can delete records.'); return; }
     setDeleting(true);
     try {
       await deleteRepair(deleteDialog.repairNo);
@@ -406,15 +407,6 @@ const CarRepair = () => {
                         </button>
                         {canEdit && (
                           <>
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-xs"
-                              title="Edit Repair"
-                              onClick={() => { setSelected(repair); setModal('edit'); }}
-                              style={{ color: '#0284c7', background: '#f0f9ff', padding: '6px 8px', borderRadius: 8 }}
-                            >
-                              <Edit2 size={15} />
-                            </button>
                             {repair.insuranceToBeClaimed === 'Yes' && (
                               (() => {
                                 const clm = claims.find(c => c.repairNo === repair.repairNo);
@@ -464,25 +456,27 @@ const CarRepair = () => {
                               })()
                             )}
                             {isAdmin && (
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-xs"
-                                title="Edit Repair Record"
-                                style={{ color: '#0284c7', background: '#f0f9ff', padding: '6px 8px', borderRadius: 8 }}
-                                onClick={() => { setSelected(repair); setModal('edit'); }}
-                              >
-                                <Edit2 size={15} />
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-xs"
+                                  title="Edit Repair Record"
+                                  style={{ color: '#0284c7', background: '#f0f9ff', padding: '6px 8px', borderRadius: 8 }}
+                                  onClick={() => { setSelected(repair); setModal('edit'); }}
+                                >
+                                  <Edit2 size={15} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-xs"
+                                  title="Delete Repair"
+                                  style={{ color: '#ef4444', background: '#fef2f2', padding: '6px 8px', borderRadius: 8 }}
+                                  onClick={() => setDeleteDialog(repair)}
+                                >
+                                  <Trash2 size={15} />
+                                </button>
+                              </>
                             )}
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-xs"
-                              title="Delete Repair"
-                              style={{ color: '#ef4444', background: '#fef2f2', padding: '6px 8px', borderRadius: 8 }}
-                              onClick={() => setDeleteDialog(repair)}
-                            >
-                              <Trash2 size={15} />
-                            </button>
                           </>
                         )}
                       </div>

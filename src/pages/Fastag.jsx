@@ -343,6 +343,7 @@ const Fastag = () => {
 
   // Remove Fastag
   const handleDelete = async (car) => {
+    if (!isAdmin) { toast.error('Only Admin can delete records.'); return; }
     if (!window.confirm(`Are you sure you want to remove Fastag for ${car.registrationNo}?`)) return;
     try {
       await deleteFastag(car.vehicleId);
@@ -675,15 +676,17 @@ const Fastag = () => {
                                   >
                                     ₹
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDelete(car)}
-                                    className="btn btn-ghost btn-xs"
-                                    style={{ color: '#ef4444' }}
-                                    title="Remove Fastag"
-                                  >
-                                    <Trash2 size={13} />
-                                  </button>
+                                  {isAdmin && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDelete(car)}
+                                      className="btn btn-ghost btn-xs"
+                                      style={{ color: '#ef4444' }}
+                                      title="Remove Fastag"
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  )}
                                 </>
                               )}
                             </>

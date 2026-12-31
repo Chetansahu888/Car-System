@@ -2005,6 +2005,7 @@ const PurchaseCar = () => {
   const paged = filtered.slice((page - 1) * ITEMS_PER_PAGE, page * ITEMS_PER_PAGE);
 
   const handleDelete = async () => {
+    if (!isAdmin) { toast.error('Only Admin can delete records.'); return; }
     setDeleting(true);
     try {
       await deleteCar(deleteDialog.vehicleId);
@@ -2239,7 +2240,7 @@ const PurchaseCar = () => {
                               <Edit2 size={15} />
                             </button>
                           )}
-                          {canEdit && (
+                          {isAdmin && (
                             <button className="btn btn-ghost btn-xs" title="Delete" style={{ color: '#ef4444' }} onClick={() => setDeleteDialog(car)}>
                               <Trash2 size={15} />
                             </button>
