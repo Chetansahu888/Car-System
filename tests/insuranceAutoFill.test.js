@@ -8,6 +8,7 @@ import {
   normalizeParsedPolicy,
   applyParsedPolicyToForm,
   checkPolicyMath,
+  computeLineItemTotals,
   trimPdfForParsing,
   bytesToDataUrl,
 } from '../src/utils/insuranceAutoFill.js';
@@ -269,4 +270,61 @@ test('trimPdfForParsing sends only first 3 pages and PdfParser.gs falls back on 
   assert.ok(geminiUrls[0].includes('gemini-3.8-flash'));
   assert.ok(geminiUrls[1].includes('gemini-3.6-flash'));
   assert.equal(typeof r1.durationMs, 'number');
+});
+
+test('computeLineItemTotals computes exact deterministic Oriental Insurance premiums from raw PDF rows', () => {
+  const rawFromPdf = {
+    nameOfCompany: 'The Oriental Insurance Company Limited',
+    policyNo: '224600/31/2027/11546',
+    registrationNo: 'CG 04 NZ 9828',
+    policyStartDate: '2026-11-16',
+    hasOwnDamage: 'Yes',
+    odStartDate: '2026-11-16',
+    odEndDate: '2027-11-15',
+    hasThirdParty: 'Yes',
+    tpTenure: '1',
+    tpStartDate: '2026-11-16',
+    tpEndDate: '2027-11-15',
+    hasPaCover: 'Yes',
+    idvValue: 2087388,
+    grossBasicOd: 69781,
+    odDiscounts: [{ label: 'SIP DISCOUNT', amount: 62803 }],
+    odLoadings: [],
+    addOnItems: [
+      { label: 'ENGINE PROTECT COVER', amount: 7723 },
+      { label: 'ENGINE PROTECT LOADING', amount: 618 },
+      { label: 'Consumables', amount: 2922 },
+      { label: 'NIL DEPRECIATION POLICY', amount: 31102 },
+      { label: 'Key Replacement', amount: 400 },
+      { label: 'PERSONAL EFFECTS', amount: 650 },
+      { label: 'RETURN TO INVOICE', amount: 8141 },
+    ],
+    addOnDiscounts: [{ label: 'Motor Add on Cover Discount (Nil.Depreciation)', amount: 11906 }],
+    ncbDiscount: 2940.20,
+    tpBaseItems: [
+      { label: 'BASIC TP COVER', amount: 7897 },
+      { label: 'PA-UNNAMED-PASSENGERS', amount: 200 },
+      { label: 'LL-PAID DRIVER', amount: 50 },
+    ],
+    paOwnerDriver: 320,
+    gstAmount: 9388,
+    stampDuty: 0.50,
+    totalPayable: 61543,
+  };
+
+  const totals = computeLineItemTotals(rawFromPdf);
+  assert.equal(totals.basicPremium, '6978');
+  assert.equal(totals.addOnPremium, '39650');
+  assert.equal(totals.thirdPartyPremium, '8147');
+  assert.equal(totals.paPremium, '320');
+  assert.equal(totals.premiumOfNcb, '2940.2');
+  assert.equal(totals.taxAmount, '9388');
+  assert.equal(totals.totalPremiumAmount, '61543');
+  assert.ok(totals.breakdownLines.length >= 3);
+
+  const normalized = normalizeParsedPolicy(rawFromPdf);
+  assert.equal(normalized.policyInclusiveOfNcb, 'Yes');
+  const form = applyParsedPolicyToForm({}, rawFromPdf);
+  assert.equal(checkPolicyMath(form).ok, true);
+  assert.equal(checkPolicyMath(form).computedTotal, 61543);
 });

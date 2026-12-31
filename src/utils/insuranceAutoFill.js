@@ -60,14 +60,121 @@ const toYesNo = (value, fallback = undefined) => {
   return fallback;
 };
 
+const roundMoney = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+const parsePositiveAmount = (value) => {
+  if (value === undefined || value === null || value === '') return 0;
+  const cleaned = String(value).replace(/[^0-9.-]/g, '');
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? Math.abs(num) : 0;
+};
+
+const normalizeItems = (arr) => {
+  if (!Array.isArray(arr)) return [];
+  return arr
+    .map(item => {
+      if (!item || typeof item !== 'object') return null;
+      const label = String(item.label || item.name || '').trim();
+      const amount = parsePositiveAmount(item.amount ?? item.value ?? item.premium);
+      if (!(amount > 0)) return null;
+      return { label: label || 'Item', amount: roundMoney(amount) };
+    })
+    .filter(Boolean);
+};
+
+// Deterministic JS accounting — AI ONLY transcribes raw printed PDF lines; JavaScript does ALL math.
+export const computeLineItemTotals = (raw = {}) => {
+  const hasLineItems =
+    (raw.grossBasicOd !== undefined && raw.grossBasicOd !== null && raw.grossBasicOd !== '') ||
+    Array.isArray(raw.addOnItems) ||
+    Array.isArray(raw.odDiscounts) ||
+    Array.isArray(raw.addOnDiscounts) ||
+    Array.isArray(raw.tpBaseItems);
+
+  if (!hasLineItems) return null;
+
+  const grossBasicOd = roundMoney(parsePositiveAmount(raw.grossBasicOd));
+  const odDiscounts = normalizeItems(raw.odDiscounts);
+  const odDiscountTotal = roundMoney(odDiscounts.reduce((s, i) => s + i.amount, 0));
+  const odLoadings = normalizeItems(raw.odLoadings);
+  const odLoadingTotal = roundMoney(odLoadings.reduce((s, i) => s + i.amount, 0));
+
+  const addOnItems = normalizeItems(raw.addOnItems);
+  const addOnGross = roundMoney(addOnItems.reduce((s, i) => s + i.amount, 0));
+  const addOnDiscounts = normalizeItems(raw.addOnDiscounts);
+  const addOnDiscountTotal = roundMoney(addOnDiscounts.reduce((s, i) => s + i.amount, 0));
+
+  const tpBaseItems = normalizeItems(raw.tpBaseItems);
+  const tpTotal = roundMoney(tpBaseItems.reduce((s, i) => s + i.amount, 0));
+
+  const paOwnerDriver = roundMoney(parsePositiveAmount(raw.paOwnerDriver ?? raw.paPremium));
+  const ncbDiscount = roundMoney(parsePositiveAmount(raw.ncbDiscount ?? raw.premiumOfNcb));
+  const gstAmount = roundMoney(parsePositiveAmount(raw.gstAmount ?? raw.taxAmount));
+  const totalPayable = roundMoney(parsePositiveAmount(raw.totalPayable ?? raw.totalPremiumAmount));
+  const stampDuty = roundMoney(parsePositiveAmount(raw.stampDuty));
+
+  // If a huge insurer OD discount (e.g. SIP Discount ₹62,803) is applied against Basic OD,
+  // subtract it cleanly from Basic OD + OD Loadings. If any excess remains (rare cross-discount),
+  // carry it into Add-On discounts so nothing silently turns negative.
+  const odBeforeDisc = roundMoney(grossBasicOd + odLoadingTotal);
+  const netBasicOd = roundMoney(Math.max(0, odBeforeDisc - odDiscountTotal));
+  const carryOverDisc = roundMoney(Math.max(0, odDiscountTotal - odBeforeDisc));
+  const netAddOn = roundMoney(Math.max(0, addOnGross - addOnDiscountTotal - carryOverDisc));
+
+  const fmt = n => `₹${roundMoney(n).toLocaleString('en-IN')}`;
+  const breakdownLines = [];
+  if (grossBasicOd > 0 || odDiscounts.length > 0) {
+    let line = `Basic OD: ${fmt(grossBasicOd)}`;
+    if (odLoadingTotal > 0) line += ` + ${fmt(odLoadingTotal)} loading`;
+    if (odDiscountTotal > 0) line += ` − ${fmt(odDiscountTotal)} discount`;
+    line += ` = ${fmt(netBasicOd)}`;
+    breakdownLines.push(line);
+  }
+  if (addOnItems.length > 0 || addOnDiscounts.length > 0) {
+    let line = `Add-Ons (${addOnItems.length}): ${fmt(addOnGross)}`;
+    if (addOnDiscountTotal > 0) line += ` − ${fmt(addOnDiscountTotal)} discount`;
+    if (carryOverDisc > 0) line += ` − ${fmt(carryOverDisc)} excess OD discount`;
+    line += ` = ${fmt(netAddOn)}`;
+    breakdownLines.push(line);
+  }
+  if (tpTotal > 0) {
+    breakdownLines.push(`TP (${tpBaseItems.length} items): ${fmt(tpTotal)}`);
+  }
+  if (paOwnerDriver > 0 || ncbDiscount > 0 || gstAmount > 0 || stampDuty > 0) {
+    const parts = [];
+    if (ncbDiscount > 0) parts.push(`NCB −${fmt(ncbDiscount)}`);
+    if (paOwnerDriver > 0) parts.push(`PA ${fmt(paOwnerDriver)}`);
+    if (gstAmount > 0) parts.push(`GST ${fmt(gstAmount)}`);
+    if (stampDuty > 0) parts.push(`Stamp ${fmt(stampDuty)}`);
+    breakdownLines.push(parts.join(' · '));
+  }
+  const netComputed = roundMoney(Math.max(0, netBasicOd + netAddOn - ncbDiscount) + tpTotal + paOwnerDriver);
+  if (netComputed > 0 && gstAmount > 0) {
+    const finalTotal = totalPayable > 0 ? Math.round(totalPayable) : Math.round(netComputed + gstAmount);
+    breakdownLines.push(`Total Payable: ${fmt(Math.round(netComputed))} (Net) + ${fmt(Math.round(gstAmount))} (GST) = ${fmt(finalTotal)}`);
+  }
+
+  return {
+    basicPremium: String(Math.round(netBasicOd)),
+    addOnPremium: String(Math.round(netAddOn)),
+    thirdPartyPremium: tpTotal > 0 ? String(Math.round(tpTotal)) : '',
+    paPremium: paOwnerDriver > 0 ? String(Math.round(paOwnerDriver)) : '',
+    premiumOfNcb: ncbDiscount > 0 ? toNumStr(ncbDiscount) : '',
+    taxAmount: gstAmount > 0 ? toNumStr(Math.round(gstAmount)) : '',
+    totalPremiumAmount: totalPayable > 0 ? toNumStr(Math.round(totalPayable)) : '',
+    breakdownLines,
+  };
+};
+
 export const normalizeParsedPolicy = (raw = {}) => {
   if (!raw || typeof raw !== 'object') return {};
+  const computed = computeLineItemTotals(raw);
   const hasOwnDamage = toYesNo(raw.hasOwnDamage);
   const hasThirdParty = toYesNo(raw.hasThirdParty);
   const hasPaCover = toYesNo(raw.hasPaCover);
   const claimedLastYear = toYesNo(raw.claimedLastYear);
   const cashlessPolicy = toYesNo(raw.cashlessPolicy);
-  const ncbAmtStr = toNumStr(raw.premiumOfNcb);
+  const ncbAmtStr = computed ? (computed.premiumOfNcb || toNumStr(raw.premiumOfNcb)) : toNumStr(raw.premiumOfNcb);
   const policyInclusiveOfNcb = (Number(ncbAmtStr) > 0) ? 'Yes' : toYesNo(raw.policyInclusiveOfNcb);
 
   const normalized = {
@@ -92,16 +199,17 @@ export const normalizeParsedPolicy = (raw = {}) => {
     paTenure: toNumStr(raw.paTenure),
     paCoverType: String(raw.paCoverType || '').trim(),
     paSumInsured: toNumStr(raw.paSumInsured),
-    paPremium: toNumStr(raw.paPremium),
+    paPremium: computed ? (computed.paPremium || toNumStr(raw.paPremium)) : toNumStr(raw.paPremium),
     paStartDate: toIsoDate(raw.paStartDate),
     paEndDate: toIsoDate(raw.paEndDate),
     idvValue: toNumStr(raw.idvValue),
-    basicPremium: toNumStr(raw.basicPremium),
-    addOnPremium: toNumStr(raw.addOnPremium),
-    thirdPartyPremium: toNumStr(raw.thirdPartyPremium),
+    basicPremium: computed ? computed.basicPremium : toNumStr(raw.basicPremium),
+    addOnPremium: computed ? computed.addOnPremium : toNumStr(raw.addOnPremium),
+    thirdPartyPremium: computed ? (computed.thirdPartyPremium || toNumStr(raw.thirdPartyPremium)) : toNumStr(raw.thirdPartyPremium),
     premiumOfNcb: ncbAmtStr,
-    taxAmount: toNumStr(raw.taxAmount),
-    totalPremiumAmount: toNumStr(raw.totalPremiumAmount),
+    taxAmount: computed ? (computed.taxAmount || toNumStr(raw.taxAmount)) : toNumStr(raw.taxAmount),
+    totalPremiumAmount: computed ? (computed.totalPremiumAmount || toNumStr(raw.totalPremiumAmount)) : toNumStr(raw.totalPremiumAmount),
+    breakdownLines: computed ? computed.breakdownLines : [],
     claimedLastYear,
     policyInclusiveOfNcb,
     cashlessPolicy,

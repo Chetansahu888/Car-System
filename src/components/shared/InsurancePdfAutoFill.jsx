@@ -164,6 +164,7 @@ export default function InsurancePdfAutoFill({
         model: res.model || 'Gemini Flash',
         durationSec: totalSec,
         pageNote,
+        breakdownLines: normalized.breakdownLines || [],
         mathWarning: mathCheck.ok ? '' : mathCheck.message,
         matchedCar: matchedCar ? `${matchedCar.vehicleId} · ${matchedCar.registrationNo || matchedCar.carName}` : '',
         registrationNo: normalized.registrationNo,
@@ -335,7 +336,7 @@ export default function InsurancePdfAutoFill({
           <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
             <CheckCircle size={14} color="#15803d" />
             <span>
-              Auto-filled from {autoFillInfo.filename} ({autoFillInfo.model})
+              Policy details extracted from {autoFillInfo.filename}
               {autoFillInfo.durationSec ? ` in ${autoFillInfo.durationSec}s` : ''}
               {' — '}
               {autoFillInfo.pageNote || 'PDF attached below'}
@@ -349,6 +350,50 @@ export default function InsurancePdfAutoFill({
             ) : null}
             Please verify dates, discounts, GST &amp; Total Premium before clicking Save.
           </div>
+          {autoFillInfo.breakdownLines?.length > 0 && (
+            <div style={{
+              marginTop: 6,
+              padding: '10px 12px',
+              borderRadius: 8,
+              background: '#f8fafc',
+              border: '1px solid #dce6dc',
+              color: '#334155',
+              fontSize: 12,
+              lineHeight: 1.55,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 3,
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 2 }}>
+                <strong style={{ color: '#14532d', fontSize: 12.5 }}>Premium Calculation Summary</strong>
+                <span style={{
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  background: autoFillInfo.mathWarning ? '#fef3c7' : '#dcfce7',
+                  color: autoFillInfo.mathWarning ? '#92400e' : '#166534',
+                  border: `1px solid ${autoFillInfo.mathWarning ? '#fcd34d' : '#bbf7d0'}`,
+                }}>
+                  {autoFillInfo.mathWarning ? 'Review Required' : 'Matched with Policy Total'}
+                </span>
+              </div>
+              {autoFillInfo.breakdownLines.map((line, i) => (
+                <span
+                  key={i}
+                  style={line.startsWith('Total Payable:') ? {
+                    marginTop: 4,
+                    paddingTop: 5,
+                    borderTop: '1px dashed #cbd5e1',
+                    fontWeight: 700,
+                    color: '#0f172a',
+                  } : undefined}
+                >
+                  {line}
+                </span>
+              ))}
+            </div>
+          )}
           {autoFillInfo.notes && (
             <div style={{ color: '#475569', fontSize: 12 }}>
               <strong>Note:</strong> {autoFillInfo.notes}
